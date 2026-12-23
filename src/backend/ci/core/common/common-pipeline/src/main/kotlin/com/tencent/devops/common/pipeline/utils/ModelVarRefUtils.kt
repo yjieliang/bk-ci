@@ -997,7 +997,15 @@ object ModelVarRefUtils {
         if (cleanedText.isEmpty()) return emptyList()
 
         if (rawExtract) {
-            return extractVariableMatchesFromString(text, rawExtract = true)
+            val rawMatches = extractVariableMatchesFromString(text, rawExtract = true).toMutableList()
+            // 兼容 customCondition 中纯 variables.xxx（无花括号包裹），与 filterByTriggerParams=true 口径一致
+            val plainMatcher = PLAIN_VARIABLES_PATTERN.matcher(cleanedText)
+            while (plainMatcher.find()) {
+                plainMatcher.group(2)?.trim()?.takeIf { it.isNotBlank() }?.let {
+                    rawMatches.add(VarMatch(varName = it, isDoubleBrace = false))
+                }
+            }
+            return rawMatches
         }
         val result = mutableListOf<VarMatch>()
         val plainMatcher = PLAIN_VARIABLES_PATTERN.matcher(cleanedText)

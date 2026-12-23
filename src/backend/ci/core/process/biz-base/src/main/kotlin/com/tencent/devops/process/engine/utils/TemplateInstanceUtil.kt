@@ -94,7 +94,10 @@ object TemplateInstanceUtil {
             srcTemplateId = templateResource.srcTemplateId,
             template = template,
             overrideTemplateField = overrideTemplateField,
-            publicVarGroups = templateModel.publicVarGroups
+            // 自由模式实例化带上模板引用的变量组及模板单独保存的入参默认值
+            publicVarGroups = templateModel.publicVarGroups?.map {
+                it.copy(values = it.values?.toMap(), variables = null)
+            }
         )
     }
 
@@ -108,9 +111,15 @@ object TemplateInstanceUtil {
             )
         }
         val templateModel = templateResource.model as Model
+        val mergedTemplateVariables = mergeUpgradeTemplateVariables(
+            instanceModel = model,
+            templateModel = templateModel,
+            templateVariables = model.template?.templateVariables
+        )
         val triggerContainer = mergeTriggerContainer(
             model = model,
-            templateModel = templateModel
+            templateModel = templateModel,
+            templateVariables = mergedTemplateVariables
         )
         val stages = mutableListOf<Stage>()
         templateModel.stages.forEachIndexed { index, stage ->
@@ -122,12 +131,53 @@ object TemplateInstanceUtil {
         }
         val template = model.template?.copy(
             parsedTemplateId = templateResource.templateId,
-            parsedTemplateVersion = templateResource.version
+            parsedTemplateVersion = templateResource.version,
+            templateVariables = mergedTemplateVariables
         )
         return model.copy(
             stages = stages,
             template = template
         )
+    }
+
+    /**
+     * 模板升级时处理约束实例上单独保存的模板参数默认值（templateVariables）：
+     * - 非变量组参数：保持原逻辑，实例单独保存的值不变；
+     * - 变量组参数：
+     *   - 模板不再引用该变量组（变量成为模板自己的变量）：实例单独保存的默认值不保留；
+     *   - 模板更换了变量组：同名变量类型相同则保留实例原值，类型不同或不再是入参则视为未单独保存；
+     *   - 模板仍引用同一变量组：保留实例原值。
+     */
+    internal fun mergeUpgradeTemplateVariables(
+        instanceModel: Model,
+        templateModel: Model,
+        templateVariables: List<TemplateVariable>?
+    ): List<TemplateVariable>? {
+        if (templateVariables.isNullOrEmpty()) return templateVariables
+        val oldParams = instanceModel.getTriggerParams().associateBy { it.id }
+        val newParams = templateModel.getTriggerParams().associateBy { it.id }
+        val retained = templateVariables.mapNotNull { variable ->
+            if (variable.value == null) return@mapNotNull variable
+            val oldParam = oldParams[variable.key]
+            val newParam = newParams[variable.key]
+            if (newParam == null) return@mapNotNull null
+            if (newParam.constant == true || !newParam.required) return@mapNotNull null
+            // 旧参数属于模板自有参数，且新模板仍是自有参数：保持既有覆盖行为不变
+            if (oldParam != null &&
+                oldParam.varGroupName.isNullOrBlank() &&
+                newParam.varGroupName.isNullOrBlank()
+            ) {
+                return@mapNotNull variable
+            }
+            // 旧参数未展开时无法确认原类型/归属，按保守策略丢弃覆盖值
+            if (oldParam == null) return@mapNotNull null
+            // 新模板中该变量已变为自有变量（模板移除变量组）：实例单独保存的默认值不保留
+            if (newParam.varGroupName.isNullOrBlank()) return@mapNotNull null
+            // 模板自有参数并入变量组或变量组变量类型变化：类型不同时原覆盖值失效
+            if (oldParam.type != newParam.type) return@mapNotNull null
+            variable
+        }
+        return retained.ifEmpty { null }
     }
 
     fun instanceSetting(
@@ -154,6 +204,7 @@ object TemplateInstanceUtil {
     private fun mergeTriggerContainer(
         model: Model,
         templateModel: Model,
+        templateVariables: List<TemplateVariable>? = model.template?.templateVariables
     ): TriggerContainer {
         val templateTrigger = templateModel.getTriggerContainer()
         val template = model.template
@@ -163,7 +214,7 @@ object TemplateInstanceUtil {
         )
         val pipelineParams = mergeParams(
             templateParams = templateTrigger.params,
-            templateVariables = template?.templateVariables
+            templateVariables = templateVariables
         )
         val buildNo = mergeRecommendedVersion(
             pipelineParams = pipelineParams,
@@ -279,7 +330,7 @@ object TemplateInstanceUtil {
             .map { it.id }
 
         val overrideConstParamIds = templateVariables
-            .filter { constParamIds.contains(it.key) }
+            .filter { it.value != null && constParamIds.contains(it.key) }
 
         if (overrideConstParamIds.isNotEmpty()) {
             throw ErrorCodeException(

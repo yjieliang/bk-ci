@@ -222,6 +222,81 @@ class PipelineResourceVersionDao {
         }
     }
 
+    /**
+     * 轻量读取草稿版本的原始 MODEL、YAML 字符串（用于旧 YAML 兼容，不反序列化完整 Model）。
+     */
+    fun getDraftRawResource(
+        dslContext: DSLContext,
+        projectId: String,
+        pipelineId: String
+    ): Pair<String?, String?>? {
+        with(T_PIPELINE_RESOURCE_VERSION) {
+            val record = dslContext.select(MODEL, YAML)
+                .from(this)
+                .where(PROJECT_ID.eq(projectId).and(PIPELINE_ID.eq(pipelineId)))
+                .and(STATUS.eq(VersionStatus.COMMITTING.name))
+                .orderBy(VERSION.desc())
+                .limit(1)
+                .fetchOne() ?: return null
+            return record.get(MODEL) to record.get(YAML)
+        }
+    }
+
+    /**
+     * 轻量读取指定版本或分支版本的原始 MODEL、YAML 字符串。
+     */
+    fun getVersionRawResource(
+        dslContext: DSLContext,
+        projectId: String,
+        pipelineId: String,
+        version: Int? = null,
+        branchName: String? = null
+    ): Pair<String?, String?>? {
+        with(T_PIPELINE_RESOURCE_VERSION) {
+            val query = dslContext.select(MODEL, YAML)
+                .from(this)
+                .where(PROJECT_ID.eq(projectId).and(PIPELINE_ID.eq(pipelineId)))
+            when {
+                version != null -> query.and(VERSION.eq(version))
+                !branchName.isNullOrBlank() -> query
+                    .and(STATUS.eq(VersionStatus.BRANCH.name))
+                    .and(BRANCH_ACTION.ne(BranchVersionAction.INACTIVE.name).or(BRANCH_ACTION.isNull))
+                    .and(VERSION_NAME.eq(branchName))
+                    .orderBy(VERSION.desc())
+                else -> query.orderBy(VERSION.desc())
+            }
+            val record = query.limit(1).fetchOne() ?: return null
+            return record.get(MODEL) to record.get(YAML)
+        }
+    }
+
+    /**
+     * 批量查询多条流水线草稿版本的模型 JSON（每条流水线取版本号最大的草稿）。
+     */
+    fun listDraftModelStringsByPipelineIds(
+        dslContext: DSLContext,
+        projectId: String,
+        pipelineIds: Collection<String>
+    ): Map<String, String> {
+        if (pipelineIds.isEmpty()) return emptyMap()
+        with(T_PIPELINE_RESOURCE_VERSION) {
+            val result = LinkedHashMap<String, String>()
+            dslContext.select(PIPELINE_ID, MODEL)
+                .from(this)
+                .where(PROJECT_ID.eq(projectId))
+                .and(PIPELINE_ID.`in`(pipelineIds))
+                .and(STATUS.eq(VersionStatus.COMMITTING.name))
+                .orderBy(VERSION.desc())
+                .fetch()
+                .forEach { record ->
+                    val pipelineId = record.get(PIPELINE_ID) ?: return@forEach
+                    val model = record.get(MODEL) ?: return@forEach
+                    result.putIfAbsent(pipelineId, model)
+                }
+            return result
+        }
+    }
+
     fun getLatestVersionResource(
         dslContext: DSLContext,
         projectId: String,

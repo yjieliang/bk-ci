@@ -107,21 +107,19 @@ class PipelineTemplateVersionDeleteHandler @Autowired constructor(
     }
 
     private fun PipelineTemplateVersionDeleteContext.deleteVersion() {
-        if (version == null) {
-            throw IllegalArgumentException("version is null")
-        }
+        val deleteVersion = version ?: throw IllegalArgumentException("version is null")
         val latestReleasedResource = pipelineTemplateResourceService.getLatestReleasedResource(
             projectId = projectId,
             templateId = templateId
         ) ?: throw ErrorCodeException(errorCode = ERROR_TEMPLATE_LATEST_RELEASED_VERSION_NOT_EXIST)
         // 最新版本不能删除
-        if (latestReleasedResource.version == version) {
+        if (latestReleasedResource.version == deleteVersion) {
             throw ErrorCodeException(errorCode = ERROR_TEMPLATE_LATEST_VERSION_CAN_NOT_DELETE)
         }
         val versionResource = pipelineTemplateResourceService.get(
             projectId = projectId,
             templateId = templateId,
-            version = version
+            version = deleteVersion
         )
         // 仅该版本已上架研发商店时不允许删除，模板整体上架不拦截未上架版本
         if (versionResource.storeStatus == TemplateStatusEnum.RELEASED) {
@@ -134,10 +132,10 @@ class PipelineTemplateVersionDeleteHandler @Autowired constructor(
             projectId = projectId,
             templateId = templateId,
             instanceType = PipelineInstanceTypeEnum.CONSTRAINT.type,
-            version = version
+            version = deleteVersion
         )
         if (instanceSize > 0) {
-            logger.warn("There are $instanceSize pipeline attach to $templateId of version $version")
+            logger.warn("There are $instanceSize pipeline attach to $templateId of version $deleteVersion")
             throw ErrorCodeException(
                 errorCode = ProcessMessageCode.TEMPLATE_CAN_NOT_DELETE_WHEN_HAVE_INSTANCE
             )
@@ -146,7 +144,7 @@ class PipelineTemplateVersionDeleteHandler @Autowired constructor(
             userId = userId,
             projectId = projectId,
             templateId = templateId,
-            version = version
+            version = deleteVersion
         )
 
         publicVarGroupReferManageService.deletePublicGroupRefer(
@@ -154,7 +152,7 @@ class PipelineTemplateVersionDeleteHandler @Autowired constructor(
             projectId = projectId,
             referId = templateId,
             referType = PublicVarGroupReferenceTypeEnum.TEMPLATE,
-            referVersion = version.toInt()
+            referVersion = deleteVersion.toInt()
         )
     }
 
@@ -217,16 +215,14 @@ class PipelineTemplateVersionDeleteHandler @Autowired constructor(
     }
 
     private fun PipelineTemplateVersionDeleteContext.inactiveBranchVersion() {
-        if (branch == null) {
-            throw IllegalArgumentException("branchName is null")
-        }
+        val deleteBranch = branch ?: throw IllegalArgumentException("branchName is null")
 
         // 在 inactive 之前查出该分支下所有 ACTIVE 版本，以便后续清理变量组引用
         val branchVersions = pipelineTemplateResourceService.list(
             PipelineTemplateResourceCommonCondition(
                 projectId = projectId,
                 templateId = templateId,
-                versionName = branch,
+                versionName = deleteBranch,
                 branchAction = BranchVersionAction.ACTIVE
             )
         )
@@ -234,7 +230,7 @@ class PipelineTemplateVersionDeleteHandler @Autowired constructor(
         pipelineTemplatePersistenceService.inactiveBranchVersion(
             projectId = projectId,
             templateId = templateId,
-            branch = branch
+            branch = deleteBranch
         )
 
         // 清理被 inactive 的分支版本的变量组引用记录

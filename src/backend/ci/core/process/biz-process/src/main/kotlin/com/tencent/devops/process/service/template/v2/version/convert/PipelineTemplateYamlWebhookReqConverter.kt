@@ -77,7 +77,10 @@ class PipelineTemplateYamlWebhookReqConverter(
                 templateModel = null,
                 templateSetting = null,
                 params = null,
-                yaml = yaml
+                yaml = yaml,
+                templateId = templateId,
+                preferDraft = false,
+                branchName = if (isDefaultBranch) null else branchName
             )
             val (status, versionAction) = if (isDefaultBranch) {
                 Pair(VersionStatus.RELEASED, PipelineVersionAction.CREATE_RELEASE)

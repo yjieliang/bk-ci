@@ -509,6 +509,12 @@ object ProcessMessageCode {
     const val ERROR_PIPELINE_COMMON_VAR_GROUP_REFER_QUERY_FAILED = "2101393"
     // 公共变量ID重复[{0}]，请检查引用的变量组
     const val ERROR_PIPELINE_COMMON_VAR_ID_DUPLICATE = "2101394"
+    // 约束流水线/约束实例不能移除或更换变量组
+    const val ERROR_PUBLIC_VAR_GROUP_TRANSFORM_CONSTRAINT_INSTANCE = "2101398"
+    // {0} 与{1}的变量重名，请先修改或删除{2}，或另选变量组
+    const val ERROR_PUBLIC_VAR_GROUP_REPLACE_CONFLICT_OWN_VAR = "2101399"
+    // {0} 与变量组 {1} 的变量重名，请先移除该变量组，或另选变量组
+    const val ERROR_PUBLIC_VAR_GROUP_REPLACE_CONFLICT_GROUP_VAR = "2101392"
 
     // 流水线基础相关错误码（2101400-2101499）
     // 运行环境操作系统已由{0}变更为{1}，编排中存在不适用于新系统的插件，暂不能保存，不适配插件明细：{2}

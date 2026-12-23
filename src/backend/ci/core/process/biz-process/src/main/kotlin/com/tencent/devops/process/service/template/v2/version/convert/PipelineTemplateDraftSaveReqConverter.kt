@@ -85,7 +85,8 @@ class PipelineTemplateDraftSaveReqConverter @Autowired constructor(
                 },
                 templateSetting = templateSetting,
                 yaml = yaml,
-                fallbackOnError = true
+                fallbackOnError = true,
+                templateId = templateId
             )
             val templateInfo = if (!templateId.isNullOrBlank()) {
                 pipelineTemplateInfoService.get(

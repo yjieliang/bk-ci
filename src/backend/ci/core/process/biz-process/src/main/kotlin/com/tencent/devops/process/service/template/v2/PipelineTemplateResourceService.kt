@@ -3,6 +3,8 @@ package com.tencent.devops.process.service.template.v2
 import com.tencent.devops.common.api.exception.ErrorCodeException
 import com.tencent.devops.common.api.util.MessageUtil
 import com.tencent.devops.common.pipeline.enums.VersionStatus
+import com.tencent.devops.common.pipeline.pojo.PublicVarGroupRef
+import com.tencent.devops.common.pipeline.utils.PublicVarOverrideUtils
 import com.tencent.devops.common.web.utils.I18nUtil
 import com.tencent.devops.process.constant.ProcessMessageCode
 import com.tencent.devops.process.constant.ProcessMessageCode.ERROR_TEMPLATE_VERSION_NOT_EXISTS
@@ -122,6 +124,52 @@ class PipelineTemplateResourceService @Autowired constructor(
             templateId = templateId,
             status = VersionStatus.COMMITTING
         )
+    }
+
+    /**
+     * 轻量读取模板旧资源（仅 publicVarGroups 的 Model + 旧 YAML），用于 YAML 兼容合并。
+     */
+    fun getYamlCompatibilityResource(
+        projectId: String,
+        templateId: String,
+        preferDraft: Boolean,
+        branchName: String?
+    ): Pair<List<PublicVarGroupRef>?, String?>? {
+        val raw = if (preferDraft) {
+            pipelineTemplateResourceDao.getLatestRawRecord(
+                dslContext = dslContext,
+                projectId = projectId,
+                templateId = templateId,
+                status = VersionStatus.COMMITTING
+            ) ?: pipelineTemplateResourceDao.getLatestRawRecord(
+                dslContext = dslContext,
+                projectId = projectId,
+                templateId = templateId,
+                status = VersionStatus.RELEASED
+            )
+        } else if (!branchName.isNullOrBlank()) {
+            pipelineTemplateResourceDao.getLatestRawRecord(
+                dslContext = dslContext,
+                projectId = projectId,
+                templateId = templateId,
+                status = VersionStatus.BRANCH,
+                branchName = branchName
+            ) ?: pipelineTemplateResourceDao.getLatestRawRecord(
+                dslContext = dslContext,
+                projectId = projectId,
+                templateId = templateId,
+                status = VersionStatus.RELEASED
+            )
+        } else {
+            pipelineTemplateResourceDao.getLatestRawRecord(
+                dslContext = dslContext,
+                projectId = projectId,
+                templateId = templateId,
+                status = VersionStatus.RELEASED
+            )
+        }
+        if (raw == null) return null
+        return PublicVarOverrideUtils.extractPublicVarGroupsFromModelJson(raw.first.orEmpty()) to raw.second
     }
 
     fun getLatestResource(

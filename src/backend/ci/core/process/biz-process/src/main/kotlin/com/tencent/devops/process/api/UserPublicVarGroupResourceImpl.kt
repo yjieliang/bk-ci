@@ -27,17 +27,27 @@
 
 package com.tencent.devops.process.api
 
+import com.tencent.devops.common.api.exception.ErrorCodeException
 import com.tencent.devops.common.api.pojo.Page
 import com.tencent.devops.common.api.pojo.Result
 import com.tencent.devops.common.auth.api.AuthPermission
+import com.tencent.devops.common.pipeline.Model
+import com.tencent.devops.common.pipeline.enums.PublicVarGroupReferenceTypeEnum
 import com.tencent.devops.common.web.RestResource
 import com.tencent.devops.process.api.user.UserPublicVarGroupResource
+import com.tencent.devops.process.constant.ProcessMessageCode
+import com.tencent.devops.process.permission.PipelinePermissionService
 import com.tencent.devops.process.permission.`var`.PublicVarGroupPermissionService
+import com.tencent.devops.process.permission.template.PipelineTemplatePermissionService
+import com.tencent.devops.process.pojo.`var`.VarGroupModelRemoveReq
+import com.tencent.devops.process.pojo.`var`.VarGroupModelReplaceReq
+import com.tencent.devops.process.pojo.`var`.VarGroupModelTransformResp
 import com.tencent.devops.process.pojo.`var`.`do`.PublicVarGroupDO
 import com.tencent.devops.process.pojo.`var`.dto.PublicVarGroupDTO
 import com.tencent.devops.process.pojo.`var`.dto.PublicVarGroupInfoQueryReqDTO
 import com.tencent.devops.process.pojo.`var`.vo.PublicVarGroupVO
 import com.tencent.devops.process.pojo.`var`.vo.PublicVarGroupYamlStringVO
+import com.tencent.devops.process.service.`var`.PublicVarGroupModelTransformService
 import com.tencent.devops.process.service.`var`.PublicVarGroupService
 import jakarta.ws.rs.core.Response
 import org.springframework.beans.factory.annotation.Autowired
@@ -45,7 +55,10 @@ import org.springframework.beans.factory.annotation.Autowired
 @RestResource
 class UserPublicVarGroupResourceImpl @Autowired constructor(
     private val publicVarGroupService: PublicVarGroupService,
-    private val publicVarGroupPermissionService: PublicVarGroupPermissionService
+    private val publicVarGroupPermissionService: PublicVarGroupPermissionService,
+    private val publicVarGroupModelTransformService: PublicVarGroupModelTransformService,
+    private val pipelinePermissionService: PipelinePermissionService,
+    private val pipelineTemplatePermissionService: PipelineTemplatePermissionService
 ) : UserPublicVarGroupResource {
 
     override fun addGroup(
@@ -212,5 +225,110 @@ class UserPublicVarGroupResourceImpl @Autowired constructor(
             projectId = projectId,
             yaml = yaml
         ))
+    }
+
+    override fun removeVarGroupFromModel(
+        userId: String,
+        projectId: String,
+        request: VarGroupModelRemoveReq
+    ): Result<VarGroupModelTransformResp> {
+        val (resourceType, resourceId) = resolveResourceContext(
+            model = request.model,
+            requestedType = request.resourceType,
+            requestedId = request.resourceId
+        )
+        checkModelTransformPermission(
+            userId = userId,
+            projectId = projectId,
+            resourceType = resourceType,
+            resourceId = resourceId
+        )
+        return Result(publicVarGroupModelTransformService.removeGroup(
+            projectId = projectId,
+            req = request
+        ))
+    }
+
+    override fun replaceVarGroupInModel(
+        userId: String,
+        projectId: String,
+        request: VarGroupModelReplaceReq
+    ): Result<VarGroupModelTransformResp> {
+        val (resourceType, resourceId) = resolveResourceContext(
+            model = request.model,
+            requestedType = request.resourceType,
+            requestedId = request.resourceId
+        )
+        checkModelTransformPermission(
+            userId = userId,
+            projectId = projectId,
+            resourceType = resourceType,
+            resourceId = resourceId
+        )
+        return Result(publicVarGroupModelTransformService.replaceGroup(
+            projectId = projectId,
+            req = request
+        ))
+    }
+
+    private fun resolveResourceContext(
+        model: Model,
+        requestedType: PublicVarGroupReferenceTypeEnum,
+        requestedId: String?
+    ): Pair<PublicVarGroupReferenceTypeEnum, String?> {
+        val resourceType = when {
+            !model.pipelineId.isNullOrBlank() -> PublicVarGroupReferenceTypeEnum.PIPELINE
+            !model.templateId.isNullOrBlank() -> PublicVarGroupReferenceTypeEnum.TEMPLATE
+            else -> requestedType
+        }
+        val resourceId = requestedId?.takeIf { it.isNotBlank() } ?: when (resourceType) {
+            PublicVarGroupReferenceTypeEnum.TEMPLATE -> model.templateId
+            PublicVarGroupReferenceTypeEnum.PIPELINE -> model.pipelineId
+        }
+        return resourceType to resourceId
+    }
+
+    /**
+     * 模型转换接口的权限校验：模板需模板编辑权限，流水线需流水线编辑权限（新建时需创建权限）。
+     */
+    private fun checkModelTransformPermission(
+        userId: String,
+        projectId: String,
+        resourceType: PublicVarGroupReferenceTypeEnum,
+        resourceId: String?
+    ) {
+        when (resourceType) {
+            PublicVarGroupReferenceTypeEnum.TEMPLATE -> {
+                pipelineTemplatePermissionService.checkPipelineTemplatePermissionWithMessage(
+                    userId = userId,
+                    projectId = projectId,
+                    permission = AuthPermission.EDIT,
+                    templateId = resourceId?.takeIf { it.isNotBlank() }
+                )
+            }
+            PublicVarGroupReferenceTypeEnum.PIPELINE -> {
+                if (resourceId.isNullOrBlank()) {
+                    val hasCreatePermission = pipelinePermissionService.checkPipelinePermission(
+                        userId = userId,
+                        projectId = projectId,
+                        permission = AuthPermission.CREATE
+                    )
+                    if (!hasCreatePermission) {
+                        throw ErrorCodeException(
+                            errorCode = ProcessMessageCode.USER_NEED_PROJECT_X_PERMISSION,
+                            params = arrayOf(userId, projectId)
+                        )
+                    }
+                } else {
+                    pipelinePermissionService.validPipelinePermission(
+                        userId = userId,
+                        projectId = projectId,
+                        pipelineId = resourceId,
+                        permission = AuthPermission.EDIT,
+                        message = null
+                    )
+                }
+            }
+        }
     }
 }

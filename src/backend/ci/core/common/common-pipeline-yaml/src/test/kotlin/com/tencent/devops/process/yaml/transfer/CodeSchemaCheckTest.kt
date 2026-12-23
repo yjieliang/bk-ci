@@ -393,6 +393,62 @@ class CodeSchemaCheckTest {
         }
     }
 
+    @Test
+    fun testVariableGroupValuesSchemaShouldPass() {
+        val yamlWithValues = """
+            version: v3.0
+            name: variable-group-values
+            variables:
+              template:
+                - name: common_build
+                  version: v2
+                  values:
+                    COMMON_IMAGE: bkci/ci:machine-b
+                    FLAG: true
+                    COUNT: 3
+                    MULTI:
+                      - a
+                      - b
+                    NESTED:
+                      k: v
+            stages:
+              - name: stage-1
+                jobs:
+                  job1:
+                    runs-on:
+                      pool-name: docker
+                    steps:
+                      - uses: linuxScript@1.*
+                        with:
+                          script: echo hi
+        """.trimIndent()
+        Assertions.assertDoesNotThrow {
+            codeSchemaCheck.check(yamlWithValues)
+        }
+
+        val yamlWithEmptyValues = """
+            version: v3.0
+            name: variable-group-empty-values
+            variables:
+              template:
+                - name: common_build
+                  values: {}
+            stages:
+              - name: stage-1
+                jobs:
+                  job1:
+                    runs-on:
+                      pool-name: docker
+                    steps:
+                      - uses: linuxScript@1.*
+                        with:
+                          script: echo hi
+        """.trimIndent()
+        Assertions.assertDoesNotThrow {
+            codeSchemaCheck.check(yamlWithEmptyValues)
+        }
+    }
+
     /**
      * 从资源文件读取内容
      */

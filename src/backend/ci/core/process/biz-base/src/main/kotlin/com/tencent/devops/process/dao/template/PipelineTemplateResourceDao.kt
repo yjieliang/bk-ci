@@ -396,6 +396,40 @@ class PipelineTemplateResourceDao {
         }
     }
 
+    /**
+     * 轻量读取模板最新版原始 MODEL、YAML 字符串（用于旧 YAML 兼容，避免完整 Model 反序列化与展开）。
+     */
+    fun getLatestRawRecord(
+        dslContext: DSLContext,
+        projectId: String,
+        templateId: String,
+        status: VersionStatus? = null,
+        branchName: String? = null
+    ): Pair<String?, String?>? {
+        with(TPipelineTemplateResourceVersion.T_PIPELINE_TEMPLATE_RESOURCE_VERSION) {
+            val conditions = mutableListOf<Condition>()
+            conditions.add(PROJECT_ID.eq(projectId))
+            conditions.add(TEMPLATE_ID.eq(templateId))
+            conditions.add(STATUS.ne(VersionStatus.DELETE.name))
+            if (status != null) {
+                conditions.add(STATUS.eq(status.name))
+                if (status == VersionStatus.BRANCH) {
+                    conditions.add(BRANCH_ACTION.eq(BranchVersionAction.ACTIVE.name))
+                }
+            }
+            if (!branchName.isNullOrBlank()) {
+                conditions.add(VERSION_NAME.eq(branchName))
+            }
+            val record = dslContext.select(MODEL, YAML)
+                .from(this)
+                .where(conditions)
+                .orderBy(RELEASE_TIME.desc(), NUMBER.desc())
+                .limit(1)
+                .fetchOne() ?: return null
+            return record.get(MODEL) to record.get(YAML)
+        }
+    }
+
     fun listLatestReleasedVersions(
         dslContext: DSLContext,
         templateIds: List<String>

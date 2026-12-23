@@ -35,6 +35,8 @@ import com.tencent.devops.common.pipeline.ModelPublicVarHandleContext
 import com.tencent.devops.common.pipeline.enums.BuildFormPropertyType
 import com.tencent.devops.common.pipeline.pojo.BuildFormProperty
 import com.tencent.devops.common.pipeline.pojo.PublicVarGroupRef
+import com.tencent.devops.common.pipeline.pojo.TemplateVariable
+import com.tencent.devops.common.pipeline.utils.PublicVarOverrideUtils
 import com.tencent.devops.process.constant.ProcessMessageCode.ERROR_PIPELINE_COMMON_VAR_GROUP_VAR_NAME_DUPLICATE
 import com.tencent.devops.process.constant.ProcessMessageCode.ERROR_PIPELINE_COMMON_VAR_GROUP_VAR_NAME_TOO_LONG
 import com.tencent.devops.process.dao.`var`.PublicVarDao
@@ -458,7 +460,46 @@ class PublicVarService @Autowired constructor(
                 pipelineVarNames = pipelineVarNames
             )
         }
+        // 约束实例：成员刷新后用实例单独保存的 templateVariables 覆盖入参默认值
+        applyInstanceTemplateOverrides(
+            params = params,
+            templateVariables = modelPublicVarHandleContext.templateVariables
+        )
         return params
+    }
+
+    /**
+     * 约束实例对模板变量组入参默认值的单独保存覆盖（templateVariables.value 非空即为单独保存）。
+     * 仅在成员刷新后应用，避免变量组展开覆盖实例自己保存的值。
+     */
+    private fun applyInstanceTemplateOverrides(
+        params: List<BuildFormProperty>,
+        templateVariables: List<TemplateVariable>?
+    ) {
+        if (templateVariables.isNullOrEmpty()) return
+        val overrideMap = templateVariables
+            .filter { it.value != null }
+            .associateBy { it.key }
+        if (overrideMap.isEmpty()) return
+        params.forEach { param ->
+            if (param.varGroupName.isNullOrBlank()) return@forEach
+            val override = overrideMap[param.id] ?: return@forEach
+            PublicVarOverrideUtils.applyOverrideValue(param, override.value)
+        }
+    }
+
+    /**
+     * 固定版本变量组：成员不随组升级漂移，读取路径仅应用引用上单独保存的入参默认值，
+     * 不在读取阶段裁剪/改写 values（由保存前规范化统一处理）。
+     */
+    private fun applyFixedGroupOverrides(
+        params: List<BuildFormProperty>,
+        varGroup: PublicVarGroupRef
+    ) {
+        val values = varGroup.values ?: return
+        params.filter { it.varGroupName == varGroup.groupName }.forEach { param ->
+            PublicVarOverrideUtils.applyOverride(param, values)
+        }
     }
 
     /**
@@ -478,9 +519,13 @@ class PublicVarService @Autowired constructor(
         // 若此处继续处理固定版本组，latestGroupVars 会为空，导致该组全部变量被误判为"已删除"，
         // 进而从 params 中被整体移除。因此固定版本组直接跳过。
         if (varGroup.version != null) {
+            // 固定版本组同样应用引用上单独保存的入参默认值（不改成员）
+            applyFixedGroupOverrides(params = params, varGroup = varGroup)
             return
         }
         val latestGroupVars = latestVars[groupName] ?: emptyList()
+        // 读取路径只应用有效覆盖，不就地裁剪 ref.values（失效值由保存前规范化统一清理）
+        latestGroupVars.forEach { PublicVarOverrideUtils.applyOverride(it, varGroup.values) }
         val groupReferInfo = groupReferInfos.find { it.groupName == groupName }
         // 引用记录/位置信息缺失时，用 params 中该组已有成员反推位置信息再 diff。
         // 缺失场景：YAML/引用式引用无 positionInfo、仅改设置产生的新版本未登记引用、

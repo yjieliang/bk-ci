@@ -149,6 +149,22 @@ class PublicVarDao {
      * @param varNameList 变量名列表（可选，用于过滤特定变量）
      * @return 公共变量PO列表
      */
+    /**
+     * 查询变量组所有历史版本中出现过的变量名（用于判断实例陈旧覆盖键是否属于该变量组）。
+     */
+    fun listAllVarNamesByGroupName(
+        dslContext: DSLContext,
+        projectId: String,
+        groupName: String
+    ): List<String> {
+        with(TResourcePublicVar.T_RESOURCE_PUBLIC_VAR) {
+            return dslContext.selectDistinct(VAR_NAME)
+                .from(this)
+                .where(PROJECT_ID.eq(projectId).and(GROUP_NAME.eq(groupName)))
+                .fetch(VAR_NAME)
+        }
+    }
+
     fun listVarByGroupName(
         dslContext: DSLContext,
         projectId: String,

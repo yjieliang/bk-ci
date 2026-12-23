@@ -27,8 +27,12 @@
 
 package com.tencent.devops.process.service.`var`
 
+import com.tencent.devops.common.api.util.JsonUtil
 import com.tencent.devops.common.client.Client
 import com.tencent.devops.common.event.dispatcher.SampleEventDispatcher
+import com.tencent.devops.common.pipeline.enums.BuildFormPropertyType
+import com.tencent.devops.common.pipeline.pojo.BuildFormProperty
+import com.tencent.devops.common.pipeline.pojo.PublicVarGroupRef
 import com.tencent.devops.common.redis.RedisOperation
 import com.tencent.devops.process.dao.VarRefDetailDao
 import com.tencent.devops.process.dao.`var`.PublicVarDao
@@ -38,12 +42,16 @@ import com.tencent.devops.process.dao.`var`.PublicVarGroupVersionSummaryDao
 import com.tencent.devops.process.dao.`var`.PublicVarVersionSummaryDao
 import com.tencent.devops.process.engine.dao.template.TemplateDao
 import com.tencent.devops.process.engine.dao.template.TemplatePipelineDao
+import com.tencent.devops.process.pojo.`var`.enums.PublicVarTypeEnum
+import com.tencent.devops.process.pojo.`var`.po.PublicVarGroupPO
+import com.tencent.devops.process.pojo.`var`.po.PublicVarPO
 import com.tencent.devops.project.api.service.ServiceAllocIdResource
 import com.tencent.devops.project.pojo.Result
 import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import java.time.LocalDateTime
 import org.jooq.DSLContext
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
@@ -321,4 +329,118 @@ class PublicVarGroupReferManageServiceTest {
         Assertions.assertEquals(42, result)
         verify(exactly = 0) { redisOperation.setNxEx(any(), any(), any(), any()) }
     }
+
+    private fun groupPO(groupName: String, version: Int, latestFlag: Boolean = true): PublicVarGroupPO {
+        val now = LocalDateTime.now()
+        return PublicVarGroupPO(
+            id = version.toLong(),
+            projectId = PROJECT,
+            groupName = groupName,
+            varCount = 1,
+            version = version,
+            versionName = "v$version",
+            latestFlag = latestFlag,
+            creator = USER,
+            modifier = USER,
+            createTime = now,
+            updateTime = now
+        )
+    }
+
+    private fun varPO(groupName: String, version: Int, varName: String): PublicVarPO {
+        val now = LocalDateTime.now()
+        val prop = BuildFormProperty(
+            id = varName,
+            required = true,
+            constant = false,
+            type = BuildFormPropertyType.STRING,
+            defaultValue = "default",
+            options = null,
+            desc = null,
+            repoHashId = null,
+            relativePath = null,
+            scmType = null,
+            containerType = null,
+            glob = null,
+            properties = null
+        )
+        return PublicVarPO(
+            id = 1L,
+            projectId = PROJECT,
+            varName = varName,
+            alias = varName,
+            type = PublicVarTypeEnum.VARIABLE,
+            valueType = BuildFormPropertyType.STRING,
+            defaultValue = "default",
+            desc = null,
+            groupName = groupName,
+            version = version,
+            buildFormProperty = JsonUtil.toJson(prop),
+            creator = USER,
+            modifier = USER,
+            createTime = now,
+            updateTime = now
+        )
+    }
+
+    @Test
+    fun normalizeGroupOverrideValues_dynamicVersionUsesBatchCacheAndPrunesInvalidKeys() {
+        clearMocks(publicVarGroupDao, publicVarDao)
+        every {
+            publicVarGroupDao.batchGetRecordsByGroupNameAndVersion(any(), any(), any())
+        } returns listOf(groupPO(GROUP, 3))
+        every {
+            publicVarDao.batchListVarsByGroupNameAndVersion(any(), any(), any())
+        } returns listOf(varPO(GROUP, 3, "A"))
+
+        val cache = mutableMapOf<String, Map<String, BuildFormProperty>?>()
+        val refs = listOf(
+            PublicVarGroupRef.create(
+                groupName = GROUP,
+                values = mapOf("A" to "custom", "STALE" to "value")
+            )
+        )
+        service.normalizeGroupOverrideValues(PROJECT, refs, groupVarCache = cache)
+
+        Assertions.assertEquals(mapOf("A" to "custom"), refs[0].values)
+
+        // 同一请求内共享缓存再次规范化，不再重复查询
+        refs[0].values = mapOf("A" to "custom2", "STALE2" to "value2")
+        service.normalizeGroupOverrideValues(PROJECT, refs, groupVarCache = cache)
+
+        Assertions.assertEquals(mapOf("A" to "custom2"), refs[0].values)
+        verify(exactly = 1) {
+            publicVarGroupDao.batchGetRecordsByGroupNameAndVersion(any(), any(), any())
+        }
+        verify(exactly = 1) {
+            publicVarDao.batchListVarsByGroupNameAndVersion(any(), any(), any())
+        }
+        verify(exactly = 0) { publicVarGroupDao.getRecordByGroupName(any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { publicVarDao.listVarByGroupName(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun normalizeGroupOverrideValues_versionNameOnlyUsesSingleQueryTest() {
+        clearMocks(publicVarGroupDao, publicVarDao)
+        every {
+            publicVarGroupDao.getRecordByGroupName(any(), any(), GROUP, any(), "legacy")
+        } returns groupPO(GROUP, 4)
+        every {
+            publicVarDao.listVarByGroupName(any(), any(), GROUP, 4)
+        } returns listOf(varPO(GROUP, 4, "A"))
+
+        val refs = listOf(
+            PublicVarGroupRef(groupName = GROUP, version = null, versionName = "legacy", values = mapOf("A" to "custom"))
+        )
+        service.normalizeGroupOverrideValues(PROJECT, refs)
+
+        Assertions.assertEquals(mapOf("A" to "custom"), refs[0].values)
+        verify(exactly = 0) {
+            publicVarGroupDao.batchGetRecordsByGroupNameAndVersion(any(), any(), any())
+        }
+        verify(exactly = 1) {
+            publicVarGroupDao.getRecordByGroupName(any(), any(), GROUP, any(), "legacy")
+        }
+    }
+
 }

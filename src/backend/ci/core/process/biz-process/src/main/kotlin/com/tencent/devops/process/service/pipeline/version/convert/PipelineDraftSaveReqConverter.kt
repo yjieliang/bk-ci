@@ -101,13 +101,25 @@ class PipelineDraftSaveReqConverter(
                 if (yaml.isNullOrEmpty()) {
                     throw IllegalArgumentException("yaml can not be empty")
                 }
+                val baseContext = pipelineId?.takeIf { it.isNotBlank() }
+                    ?.takeIf { pipelineVersionGenerator.hasVariableGroupWithoutValues(yaml!!) }
+                    ?.let {
+                        pipelineRepositoryService.getPipelineYamlCompatibilityContext(
+                            projectId = projectId,
+                            pipelineId = it,
+                            version = request.baseVersion,
+                            includeDraft = true
+                        )
+                    }
                 pipelineVersionGenerator.yaml2model(
                     userId = userId,
                     projectId = projectId,
                     pipelineId = pipelineId,
                     yaml = yaml!!,
                     aspects = AtomUtils.checkElementCanPauseBeforeRun(client, projectId),
-                    channelCode = requestChannelCode
+                    channelCode = requestChannelCode,
+                    oldPublicVarGroups = baseContext?.first,
+                    previousYaml = baseContext?.second
                 )
             } else {
                 if (modelAndSetting == null) {

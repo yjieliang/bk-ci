@@ -64,6 +64,7 @@ import com.tencent.devops.common.pipeline.pojo.MatrixPipelineInfo
 import com.tencent.devops.common.pipeline.pojo.PipelineModelAndSetting
 import com.tencent.devops.common.pipeline.pojo.PipelineRunEnvOsChange
 import com.tencent.devops.common.pipeline.pojo.PipelineRunEnvOsCheckParam
+import com.tencent.devops.common.pipeline.pojo.PublicVarGroupRef
 import com.tencent.devops.common.pipeline.pojo.element.trigger.ManualTriggerElement
 import com.tencent.devops.common.pipeline.pojo.setting.PipelineRunLockType
 import com.tencent.devops.common.pipeline.pojo.setting.PipelineSetting
@@ -76,6 +77,7 @@ import com.tencent.devops.common.pipeline.pojo.transfer.YamlWithVersion
 import com.tencent.devops.common.pipeline.utils.MatrixYamlCheckUtils
 import com.tencent.devops.common.pipeline.utils.PIPELINE_SETTING_MAX_CON_QUEUE_SIZE_MAX
 import com.tencent.devops.common.pipeline.utils.PipelineParamUtils
+import com.tencent.devops.common.pipeline.utils.PublicVarOverrideUtils
 import com.tencent.devops.common.redis.RedisOperation
 import com.tencent.devops.common.service.utils.CommonUtils
 import com.tencent.devops.common.service.utils.LogUtils
@@ -1639,6 +1641,51 @@ class PipelineRepositoryService constructor(
             projectId = projectId,
             pipelineId = pipelineId
         )?.let { str2model(it, pipelineId) }
+    }
+
+    /**
+     * 轻量读取旧流水线模型（仅 publicVarGroups）与旧 YAML，用于 YAML 兼容合并，避免完整 Model 装饰与展开。
+     */
+    fun getPipelineYamlCompatibilityContext(
+        projectId: String,
+        pipelineId: String,
+        version: Int? = null,
+        includeDraft: Boolean = true,
+        branchName: String? = null
+    ): Pair<List<PublicVarGroupRef>?, String?>? {
+        val raw = when {
+            version != null -> pipelineResourceVersionDao.getVersionRawResource(
+                dslContext = dslContext,
+                projectId = projectId,
+                pipelineId = pipelineId,
+                version = version
+            )
+            !branchName.isNullOrBlank() -> pipelineResourceVersionDao.getVersionRawResource(
+                dslContext = dslContext,
+                projectId = projectId,
+                pipelineId = pipelineId,
+                branchName = branchName
+            ) ?: pipelineResourceDao.getReleaseRawResource(
+                dslContext = dslContext,
+                projectId = projectId,
+                pipelineId = pipelineId
+            )
+            includeDraft -> pipelineResourceVersionDao.getDraftRawResource(
+                dslContext = dslContext,
+                projectId = projectId,
+                pipelineId = pipelineId
+            ) ?: pipelineResourceDao.getReleaseRawResource(
+                dslContext = dslContext,
+                projectId = projectId,
+                pipelineId = pipelineId
+            )
+            else -> pipelineResourceDao.getReleaseRawResource(
+                dslContext = dslContext,
+                projectId = projectId,
+                pipelineId = pipelineId
+            )
+        } ?: return null
+        return PublicVarOverrideUtils.extractPublicVarGroupsFromModelJson(raw.first.orEmpty()) to raw.second
     }
 
     /**

@@ -37,6 +37,7 @@ import com.tencent.devops.common.client.Client
 import com.tencent.devops.common.db.pojo.ARCHIVE_SHARDING_DSL_CONTEXT
 import com.tencent.devops.common.pipeline.Model
 import com.tencent.devops.common.pipeline.enums.ChannelCode
+import com.tencent.devops.common.pipeline.pojo.BuildFormProperty
 import com.tencent.devops.common.pipeline.pojo.PipelineModelAndSetting
 import com.tencent.devops.common.pipeline.pojo.TemplateModelAndSetting
 import com.tencent.devops.common.pipeline.pojo.element.Element
@@ -61,6 +62,7 @@ import com.tencent.devops.common.pipeline.pojo.transfer.TransferBody
 import com.tencent.devops.common.pipeline.pojo.transfer.TransferMark
 import com.tencent.devops.common.pipeline.pojo.transfer.TransferResponse
 import com.tencent.devops.common.pipeline.pojo.transfer.YamlWithVersion
+import com.tencent.devops.common.pipeline.utils.PublicVarOverrideUtils
 import com.tencent.devops.common.service.utils.CommonUtils
 import com.tencent.devops.process.dao.yaml.PipelineYamlInfoDao
 import com.tencent.devops.process.engine.atom.AtomUtils
@@ -87,6 +89,7 @@ import com.tencent.devops.process.yaml.transfer.pojo.YamlTransferInput
 import com.tencent.devops.process.yaml.transfer.schema.CodeSchemaCheck
 import com.tencent.devops.process.yaml.v3.models.IPreTemplateScriptBuildYamlParser
 import com.tencent.devops.process.yaml.v3.models.ITemplateFilter
+import com.tencent.devops.process.yaml.v3.models.VariableTemplate
 import com.tencent.devops.process.yaml.v3.parsers.template.YamlTemplate
 import com.tencent.devops.process.yaml.v3.parsers.template.YamlTemplateConf
 import com.tencent.devops.process.yaml.v3.parsers.template.models.GetTemplateParam
@@ -268,10 +271,23 @@ class PipelineTransferYamlService @Autowired constructor(
         // 清理因插件参数联动而被隐藏的无效参数，使返回的 YAML 为简化后的结果。
         PipelineTransferAspectLoader.filterInvalidRelyParam(transferCacheService, aspects)
 
+        // 约束实例额外场景下动态变量组成员可能已从存储 params 中移除，导出前补回以确保变量组变量识别准确
+        val model = data.modelAndSetting!!.model
+        val modelPublicVarGroups = model.publicVarGroups
+        if (model.template != null && !modelPublicVarGroups.isNullOrEmpty()) {
+            val paramGroupNames = model.getTriggerParams().mapNotNull { it.varGroupName }.toSet()
+            if (modelPublicVarGroups.any { it.groupName !in paramGroupNames }) {
+                publicVarGroupReferManageService.addPublicVarGroupsToParams(
+                    model = model,
+                    projectId = data.modelAndSetting!!.setting.projectId,
+                    userId = userId
+                )
+            }
+        }
         val response = modelTransfer.model2yaml(
             ModelTransferInput(
                 userId = userId,
-                model = data.modelAndSetting!!.model,
+                model = model,
                 setting = data.modelAndSetting!!.setting,
                 pipelineInfo = pipelineInfo,
                 version = defaultVersion,
@@ -335,15 +351,35 @@ class PipelineTransferYamlService @Autowired constructor(
             channelCode = pipelineInfo?.channelCode ?: channelCode
         )
         val model = modelTransfer.yaml2Model(input)
+        val explicitValueGroupNames = resolveExplicitValueGroupNames(data.oldYaml)
+        val previousExplicitValueGroupNames = data.previousYaml?.let { resolveExplicitValueGroupNames(it) }.orEmpty()
+        val groupVarCache = mutableMapOf<String, Map<String, BuildFormProperty>?>()
         pipelineInfo?.let {
             publicVarGroupReferManageService.validateVarGroupReferences(
                 model = model,
-                projectId = projectId
+                projectId = projectId,
+                groupVarCache = groupVarCache
             )
+            // 旧 YAML 缺少 values 时，保留旧 Model 中已单独保存的入参默认值
+            val mergedGroups = PublicVarOverrideUtils.mergeOldValues(
+                newModel = model,
+                oldPublicVarGroups = data.oldPublicVarGroups,
+                explicitValueGroupNames = explicitValueGroupNames,
+                previousExplicitValueGroupNames = previousExplicitValueGroupNames
+            )
+            if (mergedGroups.isNotEmpty()) {
+                publicVarGroupReferManageService.normalizeGroupOverrideValues(
+                    projectId = projectId,
+                    publicVarGroups = model.publicVarGroups,
+                    targetGroupNames = mergedGroups,
+                    groupVarCache = groupVarCache
+                )
+            }
             publicVarGroupReferManageService.addPublicVarGroupsToParams(
                 model = model,
                 projectId = projectId,
-                userId = userId
+                userId = userId,
+                groupVarCache = groupVarCache
             )
         }
         val setting = modelTransfer.yaml2Setting(input)
@@ -355,6 +391,46 @@ class PipelineTransferYamlService @Autowired constructor(
             ),
             modelAndSetting = PipelineModelAndSetting(model, setting)
         )
+    }
+
+    /**
+     * 当前 YAML 是否存在未显式声明 values 的变量组（旧文件兼容场景），用于按需加载旧模型。
+     */
+    fun hasVariableGroupWithoutValues(yaml: String): Boolean {
+        if (yaml.isBlank()) return false
+        return try {
+            val root = TransferMapper.getObjectMapper().readValue(
+                yaml,
+                object : TypeReference<Map<String, Any?>>() {}
+            )
+            val variables = root["variables"] as? Map<*, *> ?: return false
+            val templates = variables["template"] as? List<*> ?: return false
+            templates.any { item ->
+                val map = item as? Map<*, *> ?: return@any false
+                !map.containsKey("values")
+            }
+        } catch (ignored: Throwable) {
+            logger.warn("Check variable group without values failed, fallback to false", ignored)
+            false
+        }
+    }
+
+    /**
+     * 解析 YAML 中显式声明了 values 字段的变量组名称（用于区分旧文件与显式清空）。
+     */
+    private fun resolveExplicitValueGroupNames(yaml: String): Set<String> {
+        if (yaml.isBlank()) return emptySet()
+        return try {
+            val root = TransferMapper.getObjectMapper().readValue(
+                yaml,
+                object : TypeReference<Map<String, Any?>>() {}
+            )
+            val variables = root["variables"] as? Map<*, *> ?: return emptySet()
+            VariableTemplate.parseExplicitValueGroupNames(variables["template"])
+        } catch (ignored: Throwable) {
+            logger.warn("Resolve explicit value group names failed, fallback to empty", ignored)
+            emptySet()
+        }
     }
 
     private fun templateModel2YamlPipeline(
@@ -418,10 +494,26 @@ class PipelineTransferYamlService @Autowired constructor(
         )
         val model = templateModelTransfer.yaml2TemplateModel(input)
         if (model is Model) {
+            val explicitValueGroupNames = resolveExplicitValueGroupNames(data.oldYaml)
+            val previousExplicitValueGroupNames = data.previousYaml?.let { resolveExplicitValueGroupNames(it) }.orEmpty()
+            // 旧 YAML 缺少 values 时，保留旧模板模型中已单独保存的入参默认值
+            val mergedGroups = PublicVarOverrideUtils.mergeOldValues(
+                newModel = model,
+                oldPublicVarGroups = data.oldPublicVarGroups,
+                explicitValueGroupNames = explicitValueGroupNames,
+                previousExplicitValueGroupNames = previousExplicitValueGroupNames
+            )
+            val groupVarCache = mutableMapOf<String, Map<String, BuildFormProperty>?>()
+            publicVarGroupReferManageService.normalizeGroupOverrideValues(
+                projectId = projectId,
+                publicVarGroups = model.publicVarGroups,
+                groupVarCache = groupVarCache
+            )
             publicVarGroupReferManageService.addPublicVarGroupsToParams(
                 model = model,
                 projectId = projectId,
-                userId = userId
+                userId = userId,
+                groupVarCache = groupVarCache
             )
         }
         val setting = modelTransfer.yaml2Setting(input)

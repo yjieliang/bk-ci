@@ -94,7 +94,7 @@ class TemplateModelTransfer @Autowired constructor(
                 )
                 model.projectId = yamlInput.projectCode
                 model.publicVarGroups = yamlInput.yaml.formatVariableTemplates().map {
-                    PublicVarGroupRef.create(groupName = it.name, versionName = it.version)
+                    PublicVarGroupRef.create(groupName = it.name, versionName = it.version, values = it.values)
                 }
 
                 // 蓝盾引擎会将stageId从1开始顺序强制重写，因此在生成model时保持一致
@@ -233,7 +233,7 @@ class TemplateModelTransfer @Autowired constructor(
         val publicVarGroups = modelInput.model.getPublicVarGroups()
         if (!publicVarGroups.isNullOrEmpty()) {
             variables[TEMPLATE_KEY] = publicVarGroups.map {
-                VariableTemplate(it.groupName, it.versionName)
+                VariableTemplate(it.groupName, it.versionName, it.values?.takeIf { values -> values.isNotEmpty() })
             }
         }
         // 模板实例化流水线：仅输出公共变量组引用，不输出模板参数变量

@@ -151,7 +151,8 @@ class ModelHandleServiceImpl @Autowired constructor(
                     referType = PublicVarGroupReferenceTypeEnum.valueOf(resourceType),
                     referVersion = resourceVersion,
                     params = triggerContainer.params,
-                    publicVarGroups = publicVarGroups
+                    publicVarGroups = publicVarGroups,
+                    templateVariables = model.template?.templateVariables
                 )
             )
             triggerContainer.params = expandedParams.toMutableList()

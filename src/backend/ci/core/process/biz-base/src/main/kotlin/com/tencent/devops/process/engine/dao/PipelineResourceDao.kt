@@ -142,6 +142,25 @@ class PipelineResourceDao {
         }
     }
 
+    /**
+     * 轻量读取正式版本资源表的原始 MODEL、YAML 字符串。
+     */
+    fun getReleaseRawResource(
+        dslContext: DSLContext,
+        projectId: String,
+        pipelineId: String
+    ): Pair<String?, String?>? {
+        with(T_PIPELINE_RESOURCE) {
+            val record = dslContext.select(MODEL, YAML)
+                .from(this)
+                .where(PROJECT_ID.eq(projectId).and(PIPELINE_ID.eq(pipelineId)))
+                .orderBy(VERSION.desc())
+                .limit(1)
+                .fetchOne() ?: return null
+            return record.get(MODEL) to record.get(YAML)
+        }
+    }
+
     fun getReleaseVersionResource(
         dslContext: DSLContext,
         projectId: String,

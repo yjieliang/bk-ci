@@ -36,6 +36,7 @@ import com.tencent.devops.common.pipeline.enums.ChannelCode
 import com.tencent.devops.common.pipeline.enums.CodeTargetAction
 import com.tencent.devops.common.pipeline.enums.VersionStatus
 import com.tencent.devops.common.pipeline.pojo.PipelineModelAndSetting
+import com.tencent.devops.common.pipeline.pojo.PublicVarGroupRef
 import com.tencent.devops.common.pipeline.pojo.transfer.TransferActionType
 import com.tencent.devops.common.pipeline.pojo.transfer.TransferBody
 import com.tencent.devops.common.pipeline.pojo.transfer.YamlWithVersion
@@ -752,6 +753,10 @@ class PipelineVersionGenerator constructor(
         }
     }
 
+    fun hasVariableGroupWithoutValues(yaml: String): Boolean {
+        return transferService.hasVariableGroupWithoutValues(yaml)
+    }
+
     fun yaml2model(
         userId: String,
         projectId: String,
@@ -759,7 +764,9 @@ class PipelineVersionGenerator constructor(
         yaml: String,
         yamlFileName: String? = null,
         aspects: LinkedList<IPipelineTransferAspect>? = null,
-        channelCode: ChannelCode = ChannelCode.BS
+        channelCode: ChannelCode = ChannelCode.BS,
+        oldPublicVarGroups: List<PublicVarGroupRef>? = null,
+        previousYaml: String? = null
     ): Pair<PipelineModelAndSetting, YamlWithVersion?> {
         return try {
             val result = transferService.transfer(
@@ -767,7 +774,12 @@ class PipelineVersionGenerator constructor(
                 projectId = projectId,
                 pipelineId = pipelineId,
                 actionType = TransferActionType.FULL_YAML2MODEL,
-                data = TransferBody(oldYaml = yaml, yamlFileName = yamlFileName),
+                data = TransferBody(
+                    oldYaml = yaml,
+                    yamlFileName = yamlFileName,
+                    oldPublicVarGroups = oldPublicVarGroups,
+                    previousYaml = previousYaml
+                ),
                 aspects = aspects ?: LinkedList(),
                 channelCode = channelCode
             )

@@ -1462,7 +1462,8 @@ class PipelineTemplateFacadeService @Autowired constructor(
             templateModel = body.templateModel,
             templateSetting = body.templateSetting,
             params = body.params,
-            yaml = body.yaml
+            yaml = body.yaml,
+            templateId = body.templateId
         )
     }
 

@@ -287,7 +287,7 @@ class ModelTransfer @Autowired constructor(
         )
         model.latestVersion = yamlInput.pipelineInfo?.version ?: 0
         model.publicVarGroups = yamlInput.yaml.formatVariableTemplates().map {
-            PublicVarGroupRef.create(groupName = it.name, versionName = it.version)
+            PublicVarGroupRef.create(groupName = it.name, versionName = it.version, values = it.values)
         }
 
         // 蓝盾引擎会将stageId从1开始顺序强制重写，因此在生成model时保持一致
@@ -432,19 +432,7 @@ class ModelTransfer @Autowired constructor(
         }
         yaml.notices = makeNoticesV3(modelInput)
         yaml.stages = makeStages(modelInput).ifEmpty { null }?.let { TransferMapper.anyTo(it) }
-        val variables = mutableMapOf<String, Any>()
-        modelInput.model.handlePublicVarInfo()
-        val publicVarGroups = modelInput.model.publicVarGroups
-        if (!publicVarGroups.isNullOrEmpty()) {
-            variables[TEMPLATE_KEY] = publicVarGroups.map {
-                VariableTemplate(it.groupName, it.versionName)
-            }
-        }
-        // 模板实例化流水线：仅输出公共变量组引用，不输出模板参数变量
-        if (modelInput.model.template == null) {
-            variableTransfer.makeVariableFromModel(modelInput.model.getTriggerContainer())?.let { variables.putAll(it) }
-        }
-        yaml.variables = if (variables.isEmpty()) null else variables
+        yaml.variables = buildVariablesYaml(modelInput.model)
         yaml.extends = makeExtend(modelInput.model)
         yaml.finally = makeFinally(modelInput)?.ifEmpty { null }
         yaml.concurrency = makeConcurrency(modelInput)
@@ -501,8 +489,40 @@ class ModelTransfer @Autowired constructor(
         return finally as LinkedHashMap<String, Any>?
     }
 
-    private fun makeExtend(templateInfo: Model): PreExtends? {
+    internal fun buildVariablesYaml(model: Model): Map<String, Any>? {
+        val variables = mutableMapOf<String, Any>()
+        model.handlePublicVarInfo()
+        val publicVarGroups = model.publicVarGroups
+        // 约束实例的变量组信息由 extends.template.variables 表达，不输出 variables.template
+        if (model.template == null && !publicVarGroups.isNullOrEmpty()) {
+            variables[TEMPLATE_KEY] = publicVarGroups.map {
+                VariableTemplate(it.groupName, it.versionName, it.values?.takeIf { values -> values.isNotEmpty() })
+            }
+        }
+        // 模板实例化流水线：仅输出公共变量组引用，不输出模板参数变量
+        if (model.template == null) {
+            variableTransfer.makeVariableFromModel(model.getTriggerContainer())?.let { variables.putAll(it) }
+        }
+        return variables.ifEmpty { null }
+    }
+
+    internal fun makeExtend(templateInfo: Model): PreExtends? {
         if (templateInfo.template == null) return null
+        // 变量组成员按新规则：有变量名即不跟随模板，只输出 value 非空项；
+        // 模板自有参数保持原有导出行为（含 value 为空的 allow-modify-at-startup 配置）
+        val triggerParams = templateInfo.getTriggerParams()
+        val groupVarNames = triggerParams
+            .filter { !it.varGroupName.isNullOrBlank() }
+            .map { it.id }
+            .toSet()
+            .toMutableSet()
+        // 展开失败回退：动态变量组成员不在 params 中，且其 key 仍有 allow-modify-at-startup 覆盖条目
+        if (triggerParams.isNotEmpty()) {
+            val paramIds = triggerParams.map { it.id }.toSet()
+            templateInfo.template?.templateVariables
+                ?.filter { it.value == null && it.key !in paramIds }
+                ?.forEach { groupVarNames.add(it.key) }
+        }
         with(templateInfo.template!!) {
             return PreExtends(
                 template = ExtendsTemplate(
@@ -510,10 +530,12 @@ class ModelTransfer @Autowired constructor(
                     templateRef = templateRef,
                     templateId = templateId,
                     templateVersionName = templateVersionName,
-                    variables = templateVariables?.associateBy(
-                        { it.key },
-                        { PreTemplateVariable(it.value, it.allowModifyAtStartup) }
-                    )?.ifEmpty { null },
+                    variables = templateVariables
+                        ?.filter { it.key !in groupVarNames || it.value != null }
+                        ?.associateBy(
+                            { it.key },
+                            { PreTemplateVariable(it.value, it.allowModifyAtStartup) }
+                        )?.ifEmpty { null },
                     triggerConfig = triggerConfigs?.filter { it.stepId != null }?.associateBy(
                         { it.stepId!! },
                         {

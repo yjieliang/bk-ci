@@ -34,6 +34,7 @@ import com.tencent.devops.common.pipeline.enums.ChannelCode
 import com.tencent.devops.common.pipeline.enums.PipelineVersionAction
 import com.tencent.devops.common.pipeline.enums.VersionStatus
 import com.tencent.devops.process.engine.cfg.PipelineIdGenerator
+import com.tencent.devops.process.engine.service.PipelineRepositoryService
 import com.tencent.devops.process.pojo.pipeline.version.PipelineVersionCreateReq
 import com.tencent.devops.process.pojo.pipeline.version.PipelineYamlWebhookReq
 import com.tencent.devops.process.service.pipeline.version.PipelineVersionCreateContext
@@ -47,7 +48,8 @@ import org.springframework.stereotype.Service
 class PipelineYamlWebhookReqConvert @Autowired constructor(
     private val pipelineIdGenerator: PipelineIdGenerator,
     private val pipelineVersionGenerator: PipelineVersionGenerator,
-    private val pipelineVersionCreateContextFactory: PipelineVersionCreateContextFactory
+    private val pipelineVersionCreateContextFactory: PipelineVersionCreateContextFactory,
+    private val pipelineRepositoryService: PipelineRepositoryService
 ) : PipelineVersionCreateReqConverter {
     override fun support(request: PipelineVersionCreateReq): Boolean {
         return request is PipelineYamlWebhookReq
@@ -74,12 +76,36 @@ class PipelineYamlWebhookReqConvert @Autowired constructor(
                         "${yamlFileInfo?.repoHashId}|${yamlFileInfo?.filePath}|" +
                         "$branchName|$yamlFileName|$isDefaultBranch|$pullRequestUrl"
             )
+            val oldContext = pipelineId?.takeIf { it.isNotBlank() }
+                ?.takeIf { pipelineVersionGenerator.hasVariableGroupWithoutValues(yaml) }
+                ?.let { id ->
+                    when {
+                        version != null -> pipelineRepositoryService.getPipelineYamlCompatibilityContext(
+                            projectId = projectId,
+                            pipelineId = id,
+                            version = version,
+                            includeDraft = true
+                        )
+                        isDefaultBranch -> pipelineRepositoryService.getPipelineYamlCompatibilityContext(
+                            projectId = projectId,
+                            pipelineId = id,
+                            includeDraft = false
+                        )
+                        else -> pipelineRepositoryService.getPipelineYamlCompatibilityContext(
+                            projectId = projectId,
+                            pipelineId = id,
+                            branchName = branchName
+                        )
+                    }
+                }
             val (modelAndSetting, yamlWithVersion) = pipelineVersionGenerator.yaml2model(
                 userId = userId,
                 projectId = projectId,
                 pipelineId = pipelineId,
                 yaml = yaml,
-                yamlFileName = yamlFileName
+                yamlFileName = yamlFileName,
+                oldPublicVarGroups = oldContext?.first,
+                previousYaml = oldContext?.second
             )
 
             // 生成流水线ID

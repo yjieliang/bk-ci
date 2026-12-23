@@ -34,6 +34,9 @@ import com.tencent.devops.common.api.pojo.Page
 import com.tencent.devops.common.api.pojo.Result
 import com.tencent.devops.common.web.annotation.BkField
 import com.tencent.devops.common.web.constant.BkStyleEnum
+import com.tencent.devops.process.pojo.`var`.VarGroupModelRemoveReq
+import com.tencent.devops.process.pojo.`var`.VarGroupModelReplaceReq
+import com.tencent.devops.process.pojo.`var`.VarGroupModelTransformResp
 import com.tencent.devops.process.pojo.`var`.`do`.PublicVarGroupDO
 import com.tencent.devops.process.pojo.`var`.vo.PublicVarGroupVO
 import com.tencent.devops.process.pojo.`var`.vo.PublicVarGroupYamlStringVO
@@ -206,4 +209,32 @@ interface UserPublicVarGroupResource {
         @Parameter(description = "YAML内容", required = true)
         yaml: PublicVarGroupYamlStringVO
     ): Result<PublicVarGroupVO>
+
+    @Operation(summary = "从流水线/模板草稿模型中移除变量组（返回转换后的模型）")
+    @POST
+    @Path("/projects/{projectId}/model/remove")
+    fun removeVarGroupFromModel(
+        @Parameter(description = "用户ID", required = true, example = AUTH_HEADER_USER_ID_DEFAULT_VALUE)
+        @HeaderParam(AUTH_HEADER_USER_ID)
+        userId: String,
+        @Parameter(description = "项目ID", required = true)
+        @PathParam("projectId")
+        projectId: String,
+        @Parameter(description = "移除变量组请求报文", required = true)
+        request: VarGroupModelRemoveReq
+    ): Result<VarGroupModelTransformResp>
+
+    @Operation(summary = "将流水线/模板草稿模型中的变量组更换为另一组（返回转换后的模型）")
+    @POST
+    @Path("/projects/{projectId}/model/replace")
+    fun replaceVarGroupInModel(
+        @Parameter(description = "用户ID", required = true, example = AUTH_HEADER_USER_ID_DEFAULT_VALUE)
+        @HeaderParam(AUTH_HEADER_USER_ID)
+        userId: String,
+        @Parameter(description = "项目ID", required = true)
+        @PathParam("projectId")
+        projectId: String,
+        @Parameter(description = "更换变量组请求报文", required = true)
+        request: VarGroupModelReplaceReq
+    ): Result<VarGroupModelTransformResp>
 }

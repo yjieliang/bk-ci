@@ -16,5 +16,7 @@ data class PTemplateTransferBody(
     @get:Schema(title = "流水线模板类型-model转yaml时必传", required = false)
     val templateType: PipelineTemplateType?,
     @get:Schema(title = "流水线模板YAML-yaml转model时必传", required = false)
-    val yaml: String?
+    val yaml: String?,
+    @get:Schema(title = "模板ID-YAML转Model时用于保留旧模板单独保存的默认值", required = false)
+    val templateId: String? = null
 )

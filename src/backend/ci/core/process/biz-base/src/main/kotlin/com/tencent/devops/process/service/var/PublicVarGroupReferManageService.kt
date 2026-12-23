@@ -36,6 +36,7 @@ import com.tencent.devops.common.pipeline.Model
 import com.tencent.devops.common.pipeline.enums.PublicVarGroupReferenceTypeEnum
 import com.tencent.devops.common.pipeline.pojo.BuildFormProperty
 import com.tencent.devops.common.pipeline.pojo.PublicVarGroupRef
+import com.tencent.devops.common.pipeline.utils.PublicVarOverrideUtils
 import com.tencent.devops.common.redis.RedisLock
 import com.tencent.devops.common.redis.RedisOperation
 import com.tencent.devops.process.constant.ProcessConstants.DYNAMIC_VERSION
@@ -58,6 +59,7 @@ import com.tencent.devops.process.pojo.`var`.PublicGroupKey
 import com.tencent.devops.process.pojo.`var`.VarGroupVersionChangeInfo
 import com.tencent.devops.process.pojo.`var`.dto.PublicVarGroupReferDTO
 import com.tencent.devops.process.pojo.`var`.enums.PublicVarTypeEnum
+import com.tencent.devops.process.pojo.`var`.po.PublicVarGroupPO
 import com.tencent.devops.process.pojo.`var`.po.PublicVarGroupVersionSummaryPO
 import com.tencent.devops.process.pojo.`var`.po.PublicVarPositionPO
 import com.tencent.devops.process.pojo.`var`.po.PublicVarVersionSummaryPO
@@ -389,7 +391,8 @@ class PublicVarGroupReferManageService @Autowired constructor(
      */
     fun validateVarGroupReferences(
         model: Model,
-        projectId: String
+        projectId: String,
+        groupVarCache: MutableMap<String, Map<String, BuildFormProperty>?>? = null
     ) {
         val params = model.getTriggerParams()
         if (params.isNotEmpty()) {
@@ -399,47 +402,184 @@ class PublicVarGroupReferManageService @Autowired constructor(
         val publicVarGroups = model.publicVarGroups
         publicVarGroups?.let {
             validatePublicVarGroupsExist(projectId, it)
-            validateVarNameConflict(projectId, it)
+            val cache = preloadGroupDefinitions(projectId, it, groupVarCache)
+            validateVarNameConflict(publicVarGroups = it, groupVarCache = cache)
+            normalizeGroupOverrideValuesWithCache(
+                projectId = projectId,
+                publicVarGroups = it,
+                targetGroupNames = null,
+                groupVarCache = cache
+            )
         }
+    }
+
+    /**
+     * 规范化引用上单独保存的入参默认值（PublicVarGroupRef.values）：
+     * 自动丢弃变量组中已不存在的变量、非入参、值为空、类型不兼容的覆盖项，不阻断保存/发布。
+     *
+     * @param targetGroupNames 为空时规范化所有引用组；指定时仅处理目标组
+     */
+    fun normalizeGroupOverrideValues(
+        projectId: String,
+        publicVarGroups: List<PublicVarGroupRef>?,
+        targetGroupNames: Set<String>? = null,
+        groupVarCache: MutableMap<String, Map<String, BuildFormProperty>?>? = null
+    ) {
+        if (publicVarGroups.isNullOrEmpty()) return
+        val cache = preloadGroupDefinitions(projectId, publicVarGroups, groupVarCache)
+        normalizeGroupOverrideValuesWithCache(
+            projectId = projectId,
+            publicVarGroups = publicVarGroups,
+            targetGroupNames = targetGroupNames,
+            groupVarCache = cache
+        )
+    }
+
+    private fun normalizeGroupOverrideValuesWithCache(
+        projectId: String,
+        publicVarGroups: List<PublicVarGroupRef>,
+        targetGroupNames: Set<String>?,
+        groupVarCache: MutableMap<String, Map<String, BuildFormProperty>?>
+    ) {
+        publicVarGroups.forEach { ref ->
+            if (targetGroupNames != null && ref.groupName !in targetGroupNames) return@forEach
+            val values = ref.values ?: return@forEach
+            if (values.isEmpty()) {
+                ref.values = null
+                return@forEach
+            }
+            val vars = loadGroupVarMap(projectId, ref, groupVarCache) ?: return@forEach
+            val validValues = values.filter { (varName, value) ->
+                val prop = vars[varName]
+                value != null && prop != null &&
+                    PublicVarOverrideUtils.isInputVariable(prop) &&
+                    PublicVarOverrideUtils.isValidOverrideValue(prop, value)
+            }
+            ref.values = validValues.ifEmpty { null }
+        }
+    }
+
+    private fun groupCacheKey(ref: PublicVarGroupRef): String {
+        return "${ref.groupName}#${ref.version ?: ""}#${ref.versionName ?: ""}"
+    }
+
+    /**
+     * 一次请求内批量加载变量组定义（组版本记录 + 解析后的变量属性），避免同一组重复查库与重复反序列化。
+     */
+    private fun preloadGroupDefinitions(
+        projectId: String,
+        publicVarGroups: List<PublicVarGroupRef>,
+        existingCache: MutableMap<String, Map<String, BuildFormProperty>?>? = null
+    ): MutableMap<String, Map<String, BuildFormProperty>?> {
+        val cache = existingCache ?: mutableMapOf()
+        val missingRefs = publicVarGroups.filter { !cache.containsKey(groupCacheKey(it)) }
+        if (missingRefs.isEmpty()) return cache
+        // 仅 version 非空或未指定 versionName 的引用走批量查询；
+        // 仅带 versionName 的引用批量 DAO 会返回最新版本，必须交给单组查询按 versionName 精确匹配
+        val batchRefs = missingRefs.filter { it.version != null || it.versionName.isNullOrBlank() }
+        val directRefs = missingRefs.filterNot { it.version != null || it.versionName.isNullOrBlank() }
+        if (batchRefs.isNotEmpty()) {
+            val groupRecords = publicVarGroupDao.batchGetRecordsByGroupNameAndVersion(
+                dslContext = dslContext,
+                projectId = projectId,
+                groupNameVersionPairs = batchRefs.map { it.groupName to it.version }
+            )
+            val recordsByGroup = groupRecords.groupBy { it.groupName }
+            val matched = mutableListOf<Pair<PublicVarGroupRef, PublicVarGroupPO>>()
+            batchRefs.forEach { ref ->
+                val candidates = recordsByGroup[ref.groupName].orEmpty()
+                val record = if (ref.version != null) {
+                    candidates.firstOrNull { it.version == ref.version }
+                } else {
+                    // 动态版本返回的是 latestFlag=true 的记录，不能用 ref.version(null) 与记录版本号直接匹配
+                    candidates.firstOrNull { it.latestFlag } ?: candidates.maxByOrNull { it.version }
+                }
+                if (record != null) {
+                    matched.add(ref to record)
+                    cache[groupCacheKey(ref)] = LinkedHashMap()
+                }
+            }
+            if (matched.isNotEmpty()) {
+                val varsByGroup = publicVarDao.batchListVarsByGroupNameAndVersion(
+                    dslContext = dslContext,
+                    projectId = projectId,
+                    groupNameVersionList = matched.map { it.second.groupName to it.second.version }.distinct()
+                ).groupBy { it.groupName to it.version }
+                matched.forEach { (ref, record) ->
+                    val varMap = LinkedHashMap<String, BuildFormProperty>()
+                    varsByGroup[record.groupName to record.version]?.forEach { varPO ->
+                        varMap[varPO.varName] = JsonUtil.to(
+                            varPO.buildFormProperty,
+                            BuildFormProperty::class.java
+                        )
+                    }
+                    cache[groupCacheKey(ref)] = varMap
+                }
+            }
+        }
+        // 批量查询未覆盖的引用（如仅按 versionName 指定）走单组查询兜底
+        (batchRefs + directRefs).forEach { ref ->
+            val key = groupCacheKey(ref)
+            if (!cache.containsKey(key)) {
+                loadGroupVarMap(projectId, ref, cache)
+            }
+        }
+        return cache
+    }
+
+    private fun loadGroupVarMap(
+        projectId: String,
+        ref: PublicVarGroupRef,
+        cache: MutableMap<String, Map<String, BuildFormProperty>?>? = null
+    ): Map<String, BuildFormProperty>? {
+        val cacheKey = groupCacheKey(ref)
+        if (cache != null && cache.containsKey(cacheKey)) {
+            return cache[cacheKey]
+        }
+        val record = publicVarGroupDao.getRecordByGroupName(
+            dslContext = dslContext,
+            projectId = projectId,
+            groupName = ref.groupName,
+            version = ref.version,
+            versionName = ref.versionName
+        ) ?: run {
+            cache?.put(cacheKey, null)
+            return null
+        }
+        val varMap = publicVarDao.listVarByGroupName(
+            dslContext = dslContext,
+            projectId = projectId,
+            groupName = ref.groupName,
+            version = record.version
+        ).associate { varPO ->
+            varPO.varName to JsonUtil.to(varPO.buildFormProperty, BuildFormProperty::class.java)
+        }
+        cache?.put(cacheKey, varMap)
+        return varMap
     }
 
     /**
      * 检测引用的多个变量组之间是否存在同名变量冲突（B-5）
      */
     private fun validateVarNameConflict(
-        projectId: String,
-        publicVarGroups: List<PublicVarGroupRef>
+        publicVarGroups: List<PublicVarGroupRef>,
+        groupVarCache: Map<String, Map<String, BuildFormProperty>?>
     ) {
         if (publicVarGroups.size <= 1) return
 
-        val groupNameVersionPairs = publicVarGroups.map { it.groupName to it.version }
-        val groupRecords = publicVarGroupDao.batchGetRecordsByGroupNameAndVersion(
-            dslContext = dslContext,
-            projectId = projectId,
-            groupNameVersionPairs = groupNameVersionPairs
-        )
-        if (groupRecords.isEmpty()) return
-
-        val allVarPOs = publicVarDao.batchListVarsByGroupNameAndVersion(
-            dslContext = dslContext,
-            projectId = projectId,
-            groupNameVersionList = groupRecords.map { it.groupName to it.version }
-        )
-
         // 跨组同名冲突检测：varName -> 首次出现的 groupName
-        val varsByGroup = allVarPOs.groupBy { it.groupName }
         val seenVarNames = mutableMapOf<String, String>()
         publicVarGroups.forEach { ref ->
-            val varNames = varsByGroup[ref.groupName] ?: return@forEach
-            varNames.forEach { varPO ->
-                val firstGroup = seenVarNames[varPO.varName]
+            val vars = groupVarCache[groupCacheKey(ref)] ?: return@forEach
+            vars.keys.forEach { varName ->
+                val firstGroup = seenVarNames[varName]
                 if (firstGroup != null && firstGroup != ref.groupName) {
                     throw ErrorCodeException(
                         errorCode = ERROR_PIPELINE_COMMON_VAR_GROUP_CONFLICT,
-                        params = arrayOf("$firstGroup & ${ref.groupName}", varPO.varName)
+                        params = arrayOf("$firstGroup & ${ref.groupName}", varName)
                     )
                 }
-                seenVarNames[varPO.varName] = ref.groupName
+                seenVarNames[varName] = ref.groupName
             }
         }
     }
@@ -493,7 +633,10 @@ class PublicVarGroupReferManageService @Autowired constructor(
             model.handlePublicVarInfo()
             val publicVarGroups = model.publicVarGroups
             if (needFallbackValidation) {
-                publicVarGroups?.let { validatePublicVarGroupsExist(publicVarGroupReferDTO.projectId, it) }
+                publicVarGroups?.let {
+                    validatePublicVarGroupsExist(publicVarGroupReferDTO.projectId, it)
+                    normalizeGroupOverrideValues(publicVarGroupReferDTO.projectId, it)
+                }
             }
             val pipelinePublicVarGroupReferPOs = processDynamicVarGroups(
                 publicVarGroupReferDTO = publicVarGroupReferDTO,
@@ -1034,6 +1177,11 @@ class PublicVarGroupReferManageService @Autowired constructor(
 
         // 预先收集所有需要处理的varGroupName集合，避免多次遍历params
         val groupNameSet = publicVarGroups.map { it.groupName }.toSet()
+        // 约束实例对变量组入参默认值的单独保存覆盖（templateVariables.value 非空）
+        val templateOverrides = model.template?.templateVariables
+            ?.filter { it.value != null }
+            ?.associateBy { it.key }
+            ?: emptyMap()
 
         // 一次遍历params，收集所有需要移除的占位符索引
         val indicesToRemove = mutableListOf<Int>()
@@ -1076,6 +1224,11 @@ class PublicVarGroupReferManageService @Autowired constructor(
             // 在添加前清除公共变量组引用信息，因为跨项目场景不保存引用记录
             groupVars.forEach { varPO ->
                 val buildFormProperty = JsonUtil.to(varPO.buildFormProperty, BuildFormProperty::class.java)
+                // 先应用模板/流水线单独保存的入参默认值，再叠加约束实例自己的覆盖值
+                PublicVarOverrideUtils.applyOverride(buildFormProperty, publicVarGroup.values)
+                templateOverrides[buildFormProperty.id]?.let { variable ->
+                    PublicVarOverrideUtils.applyOverrideValue(buildFormProperty, variable.value)
+                }
                 // 清除公共变量组引用信息
                 buildFormProperty.varGroupName = null
                 buildFormProperty.varGroupVersion = null
@@ -1457,7 +1610,8 @@ class PublicVarGroupReferManageService @Autowired constructor(
     fun addPublicVarGroupsToParams(
         model: Model,
         projectId: String,
-        userId: String
+        userId: String,
+        groupVarCache: MutableMap<String, Map<String, BuildFormProperty>?>? = null
     ) {
         val publicVarGroups = model.publicVarGroups
         if (publicVarGroups.isNullOrEmpty()) {
@@ -1480,19 +1634,28 @@ class PublicVarGroupReferManageService @Autowired constructor(
         val groupsToAdd = publicVarGroups.filter { publicVarGroup ->
             !existingGroupNames.contains(publicVarGroup.groupName)
         }
-        if (groupsToAdd.isEmpty()) {
-            return
-        }
-        logger.info(
-            "addPublicVarGroupsToParams: projectId=$projectId, userId=$userId, " +
-                "groups=${groupsToAdd.map { it.groupName }}"
-        )
-        groupsToAdd.forEach { publicVarGroup ->
-            addVarGroupToParams(
-                projectId = projectId,
-                publicVarGroup = publicVarGroup,
-                params = params
+        if (groupsToAdd.isNotEmpty()) {
+            logger.info(
+                "addPublicVarGroupsToParams: projectId=$projectId, userId=$userId, " +
+                    "groups=${groupsToAdd.map { it.groupName }}"
             )
+            val cache = preloadGroupDefinitions(projectId, groupsToAdd, groupVarCache)
+            groupsToAdd.forEach { publicVarGroup ->
+                addVarGroupToParams(
+                    projectId = projectId,
+                    publicVarGroup = publicVarGroup,
+                    params = params,
+                    groupVarCache = cache
+                )
+            }
+        }
+        // 已存在于 params 的变量组同样应用引用上单独保存的入参默认值
+        publicVarGroups.forEach { publicVarGroup ->
+            params.forEach { param ->
+                if (param.varGroupName == publicVarGroup.groupName) {
+                    PublicVarOverrideUtils.applyOverride(param, publicVarGroup.values)
+                }
+            }
         }
     }
 
@@ -1502,35 +1665,19 @@ class PublicVarGroupReferManageService @Autowired constructor(
     private fun addVarGroupToParams(
         projectId: String,
         publicVarGroup: PublicVarGroupRef,
-        params: MutableList<BuildFormProperty>
+        params: MutableList<BuildFormProperty>,
+        groupVarCache: MutableMap<String, Map<String, BuildFormProperty>?>? = null
     ): MutableList<BuildFormProperty> {
         val groupName = publicVarGroup.groupName
-        val versionName = publicVarGroup.versionName
         val version = publicVarGroup.version
-        // 使用当前项目ID查询变量组信息
-        val varGroupRecord = publicVarGroupDao.getRecordByGroupName(
-            dslContext = dslContext,
-            projectId = projectId,
-            groupName = groupName,
-            version = version,
-            versionName = versionName
-        ) ?: throw ErrorCodeException(
+        val varMap = loadGroupVarMap(projectId, publicVarGroup, groupVarCache) ?: throw ErrorCodeException(
             errorCode = ERROR_PIPELINE_COMMON_VAR_GROUP_NOT_EXIST,
             params = arrayOf(groupName)
         )
-
-        // 使用当前项目ID查询变量组中的变量
-        val groupVars = publicVarDao.listVarByGroupName(
-            dslContext = dslContext,
-            projectId = projectId,
-            groupName = groupName,
-            version = varGroupRecord.version
-        )
-        // 将变量添加到params
-        groupVars.forEach { varPO ->
-            val buildFormProperty = JsonUtil.to(varPO.buildFormProperty, BuildFormProperty::class.java)
+        varMap.values.forEach { buildFormProperty ->
             buildFormProperty.varGroupName = groupName
             buildFormProperty.varGroupVersion = version
+            PublicVarOverrideUtils.applyOverride(buildFormProperty, publicVarGroup.values)
             params.add(buildFormProperty)
         }
         return params

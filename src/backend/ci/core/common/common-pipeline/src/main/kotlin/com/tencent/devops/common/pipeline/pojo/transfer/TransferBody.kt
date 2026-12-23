@@ -27,7 +27,9 @@
 
 package com.tencent.devops.common.pipeline.pojo.transfer
 
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.tencent.devops.common.pipeline.pojo.PipelineModelAndSetting
+import com.tencent.devops.common.pipeline.pojo.PublicVarGroupRef
 import com.tencent.devops.common.pipeline.pojo.TemplateModelAndSetting
 import io.swagger.v3.oas.annotations.media.Schema
 
@@ -40,5 +42,11 @@ data class TransferBody(
     @get:Schema(title = "当前yaml内容，model转yaml以及yaml转model都需要带上,如果首次互转没有就传空")
     val oldYaml: String = "",
     @get:Schema(title = "yaml内容的来源yaml文件名（用于流水线名称的缺省值）")
-    val yamlFileName: String? = null
+    val yamlFileName: String? = null,
+    @get:JsonIgnore
+    @get:Schema(title = "旧编排变量组引用，服务端内部字段，不接收客户端传入", required = false)
+    val oldPublicVarGroups: List<PublicVarGroupRef>? = null,
+    @get:JsonIgnore
+    @get:Schema(title = "上一次保存/发布的YAML内容，服务端内部字段，不接收客户端传入", required = false)
+    val previousYaml: String? = null
 )

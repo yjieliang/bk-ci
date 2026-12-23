@@ -121,7 +121,8 @@ class ModelDeserializer(
             referType = referType,
             referVersion = model.latestVersion,
             params = triggerContainer.params,
-            publicVarGroups = model.publicVarGroups ?: emptyList()
+            publicVarGroups = model.publicVarGroups ?: emptyList(),
+            templateVariables = model.template?.templateVariables
         )
         triggerContainer.params = resolveParams(projectId, context, modelHandleService)
     }

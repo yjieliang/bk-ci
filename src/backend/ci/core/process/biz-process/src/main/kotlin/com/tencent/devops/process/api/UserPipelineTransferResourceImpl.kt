@@ -43,6 +43,7 @@ import com.tencent.devops.common.pipeline.pojo.transfer.TransferResponse
 import com.tencent.devops.common.web.RestResource
 import com.tencent.devops.common.web.utils.I18nUtil
 import com.tencent.devops.process.api.user.UserPipelineTransferResource
+import com.tencent.devops.process.engine.service.PipelineRepositoryService
 import com.tencent.devops.process.permission.PipelinePermissionService
 import com.tencent.devops.process.pojo.TransferResponseResult
 import com.tencent.devops.process.service.pipeline.PipelineTransferYamlService
@@ -54,7 +55,8 @@ import org.springframework.beans.factory.annotation.Autowired
 @RestResource
 class UserPipelineTransferResourceImpl @Autowired constructor(
     private val pipelinePermissionService: PipelinePermissionService,
-    private val transferService: PipelineTransferYamlService
+    private val transferService: PipelineTransferYamlService,
+    private val pipelineRepositoryService: PipelineRepositoryService
 ) : UserPipelineTransferResource {
 
     override fun transfer(
@@ -84,12 +86,29 @@ class UserPipelineTransferResourceImpl @Autowired constructor(
             )
         }
         val response = try {
+            val transferData = if (pipelineId != null && actionType == TransferActionType.FULL_YAML2MODEL) {
+                val oldContext = if (transferService.hasVariableGroupWithoutValues(data.oldYaml)) {
+                    pipelineRepositoryService.getPipelineYamlCompatibilityContext(
+                        projectId = projectId,
+                        pipelineId = pipelineId,
+                        includeDraft = true
+                    )
+                } else {
+                    null
+                }
+                data.copy(
+                    oldPublicVarGroups = oldContext?.first,
+                    previousYaml = oldContext?.second
+                )
+            } else {
+                data
+            }
             transferService.transfer(
                 userId = userId,
                 projectId = projectId,
                 pipelineId = pipelineId,
                 actionType = actionType,
-                data = data,
+                data = transferData,
                 editPermission = editPermission,
                 archiveFlag = archiveFlag,
                 channelCode = ChannelCode.getRequestChannelCode()

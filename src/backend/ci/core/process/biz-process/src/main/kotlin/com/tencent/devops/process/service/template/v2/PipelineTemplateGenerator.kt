@@ -36,6 +36,7 @@ import com.tencent.devops.common.pipeline.enums.CodeTargetAction
 import com.tencent.devops.common.pipeline.enums.PipelineStorageType
 import com.tencent.devops.common.pipeline.enums.VersionStatus
 import com.tencent.devops.common.pipeline.pojo.BuildFormProperty
+import com.tencent.devops.common.pipeline.pojo.PublicVarGroupRef
 import com.tencent.devops.common.pipeline.pojo.TemplateModelAndSetting
 import com.tencent.devops.common.pipeline.pojo.setting.PipelineSetting
 import com.tencent.devops.common.pipeline.pojo.setting.PipelineSubscriptionType
@@ -540,7 +541,10 @@ class PipelineTemplateGenerator @Autowired constructor(
         templateSetting: PipelineSetting?,
         params: List<BuildFormProperty>?,
         yaml: String?,
-        fallbackOnError: Boolean = false
+        fallbackOnError: Boolean = false,
+        templateId: String? = null,
+        preferDraft: Boolean = true,
+        branchName: String? = null
     ): PTemplateModelTransferResult {
         return if (storageType == PipelineStorageType.YAML) {
             // YAML 转 Model
@@ -549,7 +553,11 @@ class PipelineTemplateGenerator @Autowired constructor(
                 projectId = projectId,
                 templateType = templateType,
                 params = params,
-                yaml = yaml
+                yaml = yaml,
+                templateModel = templateModel,
+                templateId = templateId,
+                preferDraft = preferDraft,
+                branchName = branchName
             )
         } else {
             // Model 转 YAML
@@ -566,6 +574,34 @@ class PipelineTemplateGenerator @Autowired constructor(
     }
 
     /**
+     * 读取旧模板资源（模型 + YAML），用于旧 YAML 缺少 values 时保留已单独保存的默认值。
+     * 按调用方上下文选择草稿、对应分支或正式版本，取不到再回退到调用方传入的模型。
+     */
+    private fun resolveOldTemplateResource(
+        projectId: String,
+        templateId: String?,
+        preferDraft: Boolean,
+        branchName: String?,
+        fallbackModel: ITemplateModel?
+    ): Pair<List<PublicVarGroupRef>?, String?> {
+        // 兼容旧前端未传 templateId 的场景：尝试使用调用方传入模板模型中的 templateId 定位资源
+        val effectiveTemplateId = templateId?.takeIf { it.isNotBlank() }
+            ?: (fallbackModel as? Model)?.templateId?.takeIf { it.isNotBlank() }
+        if (!effectiveTemplateId.isNullOrBlank()) {
+            val context = pipelineTemplateResourceService.getYamlCompatibilityResource(
+                projectId = projectId,
+                templateId = effectiveTemplateId,
+                preferDraft = preferDraft,
+                branchName = branchName
+            )
+            if (context != null) {
+                return (context.first ?: (fallbackModel as? Model)?.publicVarGroups) to context.second
+            }
+        }
+        return (fallbackModel as? Model)?.publicVarGroups to null
+    }
+
+    /**
      * YAML 转 Model
      */
     private fun transferYamlToModel(
@@ -573,16 +609,35 @@ class PipelineTemplateGenerator @Autowired constructor(
         projectId: String,
         templateType: PipelineTemplateType?,
         params: List<BuildFormProperty>?,
-        yaml: String?
+        yaml: String?,
+        templateModel: ITemplateModel?,
+        templateId: String?,
+        preferDraft: Boolean,
+        branchName: String?
     ): PTemplateModelTransferResult {
         val validYaml = Preconditions.checkNotNull(yaml, "yaml must not be null")
+        val (oldPublicVarGroups, previousYaml) = if (transferService.hasVariableGroupWithoutValues(validYaml)) {
+            resolveOldTemplateResource(
+                projectId = projectId,
+                templateId = templateId,
+                preferDraft = preferDraft,
+                branchName = branchName,
+                fallbackModel = templateModel
+            )
+        } else {
+            null to null
+        }
 
         val transferResult = transferService.transfer(
             userId = userId,
             projectId = projectId,
             pipelineId = null,
             actionType = TransferActionType.TEMPLATE_YAML2MODEL_PIPELINE,
-            data = TransferBody(oldYaml = validYaml)
+            data = TransferBody(
+                oldYaml = validYaml,
+                oldPublicVarGroups = oldPublicVarGroups,
+                previousYaml = previousYaml
+            )
         )
 
         val resultTemplateModel = Preconditions.checkNotNull(
