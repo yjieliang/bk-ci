@@ -88,12 +88,12 @@ class PublicVarOverrideUtilsTest {
         val newModel = Model(name = "new", desc = null, stages = emptyList()).apply {
             publicVarGroups = listOf(
                 PublicVarGroupRef.create(groupName = "group_old"),
-                PublicVarGroupRef.create(groupName = "group_yaml", values = mapOf("B" to "yaml"))
+                PublicVarGroupRef.create(groupName = "group_yaml", overrideValues = mapOf("B" to "yaml"))
             )
         }
         val oldPublicVarGroups = listOf(
-            PublicVarGroupRef.create(groupName = "group_old", values = mapOf("A" to "old")),
-            PublicVarGroupRef.create(groupName = "group_yaml", values = mapOf("B" to "old"))
+            PublicVarGroupRef.create(groupName = "group_old", overrideValues = mapOf("A" to "old")),
+            PublicVarGroupRef.create(groupName = "group_yaml", overrideValues = mapOf("B" to "old"))
         )
 
         val merged = PublicVarOverrideUtils.mergeOldValues(
@@ -103,8 +103,8 @@ class PublicVarOverrideUtilsTest {
         )
 
         assertEquals(setOf("group_old"), merged)
-        assertEquals(mapOf("A" to "old"), newModel.publicVarGroups!![0].values)
-        assertEquals(mapOf("B" to "yaml"), newModel.publicVarGroups!![1].values)
+        assertEquals(mapOf("A" to "old"), newModel.publicVarGroups!![0].overrideValues)
+        assertEquals(mapOf("B" to "yaml"), newModel.publicVarGroups!![1].overrideValues)
     }
 
     @Test
@@ -116,8 +116,8 @@ class PublicVarOverrideUtilsTest {
             )
         }
         val oldPublicVarGroups = listOf(
-            PublicVarGroupRef.create(groupName = "group_cleared", values = mapOf("A" to "old")),
-            PublicVarGroupRef.create(groupName = "group_old_file", values = mapOf("B" to "old"))
+            PublicVarGroupRef.create(groupName = "group_cleared", overrideValues = mapOf("A" to "old")),
+            PublicVarGroupRef.create(groupName = "group_old_file", overrideValues = mapOf("B" to "old"))
         )
 
         val merged = PublicVarOverrideUtils.mergeOldValues(
@@ -128,8 +128,8 @@ class PublicVarOverrideUtilsTest {
         )
 
         assertEquals(setOf("group_old_file"), merged)
-        assertEquals(null, newModel.publicVarGroups!![0].values)
-        assertEquals(mapOf("B" to "old"), newModel.publicVarGroups!![1].values)
+        assertEquals(null, newModel.publicVarGroups!![0].overrideValues)
+        assertEquals(mapOf("B" to "old"), newModel.publicVarGroups!![1].overrideValues)
     }
 
     @Test
@@ -139,14 +139,14 @@ class PublicVarOverrideUtilsTest {
               "name": "pipeline",
               "stages": [{"containers": []}],
               "publicVarGroups": [
-                {"groupName": "group_a", "values": {"A": "custom"}}
+                {"groupName": "group_a", "overrideValues": {"A": "custom"}}
               ]
             }
         """.trimIndent()
         val groups = PublicVarOverrideUtils.extractPublicVarGroupsFromModelJson(modelJson)
         assertEquals(1, groups?.size)
         assertEquals("group_a", groups?.get(0)?.groupName)
-        assertEquals(mapOf("A" to "custom"), groups?.get(0)?.values)
+        assertEquals(mapOf("A" to "custom"), groups?.get(0)?.overrideValues)
         assertNull(PublicVarOverrideUtils.extractPublicVarGroupsFromModelJson(""))
         assertNull(PublicVarOverrideUtils.extractPublicVarGroupsFromModelJson("{invalid"))
         assertNull(PublicVarOverrideUtils.extractPublicVarGroupsFromModelJson("""{"name":"p"}"""))

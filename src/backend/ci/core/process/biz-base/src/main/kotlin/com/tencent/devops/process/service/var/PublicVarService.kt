@@ -496,7 +496,7 @@ class PublicVarService @Autowired constructor(
         params: List<BuildFormProperty>,
         varGroup: PublicVarGroupRef
     ) {
-        val values = varGroup.values ?: return
+        val values = varGroup.overrideValues ?: return
         params.filter { it.varGroupName == varGroup.groupName }.forEach { param ->
             PublicVarOverrideUtils.applyOverride(param, values)
         }
@@ -524,8 +524,8 @@ class PublicVarService @Autowired constructor(
             return
         }
         val latestGroupVars = latestVars[groupName] ?: emptyList()
-        // 读取路径只应用有效覆盖，不就地裁剪 ref.values（失效值由保存前规范化统一清理）
-        latestGroupVars.forEach { PublicVarOverrideUtils.applyOverride(it, varGroup.values) }
+        // 读取路径只应用有效覆盖，不就地裁剪 ref.overrideValues（失效值由保存前规范化统一清理）
+        latestGroupVars.forEach { PublicVarOverrideUtils.applyOverride(it, varGroup.overrideValues) }
         val groupReferInfo = groupReferInfos.find { it.groupName == groupName }
         // 引用记录/位置信息缺失时，用 params 中该组已有成员反推位置信息再 diff。
         // 缺失场景：YAML/引用式引用无 positionInfo、仅改设置产生的新版本未登记引用、

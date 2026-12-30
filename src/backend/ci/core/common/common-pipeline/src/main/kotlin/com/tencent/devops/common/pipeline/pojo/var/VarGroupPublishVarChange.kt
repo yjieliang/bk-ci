@@ -25,16 +25,26 @@
  * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
-package com.tencent.devops.process.pojo.`var`
+package com.tencent.devops.common.pipeline.pojo.`var`
 
-import com.tencent.devops.common.pipeline.Model
-import com.tencent.devops.process.pojo.`var`.vo.VarGroupTransformPreviewVO
-import io.swagger.v3.oas.annotations.media.Schema
-
-@Schema(title = "变量组模型转换结果")
-data class VarGroupModelTransformResp(
-    @get:Schema(title = "转换后的模型（preview=true 时为空）", required = false)
-    val model: Model? = null,
-    @get:Schema(title = "转换预览（保留/丢弃/重置的变量）", required = false)
-    val preview: VarGroupTransformPreviewVO? = null
-)
+data class VarGroupPublishVarChange(
+    val varName: String,
+    val changeTypes: List<String>,
+    val oldDefaultValue: Any? = null,
+    val newDefaultValue: Any? = null,
+    val oldType: String? = null,
+    val newType: String? = null,
+    val oldOptions: List<String>? = null,
+    val newOptions: List<String>? = null,
+    val oldRequired: Boolean? = null,
+    val newRequired: Boolean? = null,
+    val sensitiveMaskedBoth: Boolean = false
+) {
+    companion object {
+        const val TYPE_ADDED = "ADDED"
+        const val TYPE_REMOVED = "REMOVED"
+        const val TYPE_DEFAULT = "DEFAULT_VALUE"
+        const val TYPE_PROPERTY = "VALUE_CONSTRAINT"
+        const val TYPE_SENSITIVE = "SENSITIVE"
+    }
+}

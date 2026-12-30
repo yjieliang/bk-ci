@@ -414,8 +414,10 @@ class PublicVarGroupReferManageService @Autowired constructor(
     }
 
     /**
-     * 规范化引用上单独保存的入参默认值（PublicVarGroupRef.values）：
-     * 自动丢弃变量组中已不存在的变量、非入参、值为空、类型不兼容的覆盖项，不阻断保存/发布。
+     * 规范化引用上单独保存的入参默认值（PublicVarGroupRef.overrideValues），不阻断保存：
+     * - 清理：value 为 null、变量已从组中删除（孤儿键）、已转为非入参（保证再转回入参恢复跟随、不复活原值）；
+     * - 保留：仍是入参但值暂时不符合当前类型/选项/约束的原单独保存值（M8/M12 要求保留原配置，applyOverride 对失效值不生效，
+     *   组约束放宽后自动恢复可用，避免保存草稿或 YAML 重复同步时丢失失效原配置）。
      *
      * @param targetGroupNames 为空时规范化所有引用组；指定时仅处理目标组
      */
@@ -443,19 +445,18 @@ class PublicVarGroupReferManageService @Autowired constructor(
     ) {
         publicVarGroups.forEach { ref ->
             if (targetGroupNames != null && ref.groupName !in targetGroupNames) return@forEach
-            val values = ref.values ?: return@forEach
+            val values = ref.overrideValues ?: return@forEach
             if (values.isEmpty()) {
-                ref.values = null
+                ref.overrideValues = null
                 return@forEach
             }
             val vars = loadGroupVarMap(projectId, ref, groupVarCache) ?: return@forEach
             val validValues = values.filter { (varName, value) ->
                 val prop = vars[varName]
                 value != null && prop != null &&
-                    PublicVarOverrideUtils.isInputVariable(prop) &&
-                    PublicVarOverrideUtils.isValidOverrideValue(prop, value)
+                    PublicVarOverrideUtils.isInputVariable(prop)
             }
-            ref.values = validValues.ifEmpty { null }
+            ref.overrideValues = validValues.ifEmpty { null }
         }
     }
 
@@ -1225,7 +1226,7 @@ class PublicVarGroupReferManageService @Autowired constructor(
             groupVars.forEach { varPO ->
                 val buildFormProperty = JsonUtil.to(varPO.buildFormProperty, BuildFormProperty::class.java)
                 // 先应用模板/流水线单独保存的入参默认值，再叠加约束实例自己的覆盖值
-                PublicVarOverrideUtils.applyOverride(buildFormProperty, publicVarGroup.values)
+                PublicVarOverrideUtils.applyOverride(buildFormProperty, publicVarGroup.overrideValues)
                 templateOverrides[buildFormProperty.id]?.let { variable ->
                     PublicVarOverrideUtils.applyOverrideValue(buildFormProperty, variable.value)
                 }
@@ -1625,6 +1626,9 @@ class PublicVarGroupReferManageService @Autowired constructor(
             val groupName = param.varGroupName
             groupName != null && groupName !in referencedGroupNames
         }
+        // M3 同名处理：params 中已存在本地变量（varGroupName 为空）时，不保留同名组变量，保证本地定义唯一生效
+        val localParamIds = params.filter { it.varGroupName.isNullOrBlank() }.mapTo(mutableSetOf()) { it.id }
+        params.removeAll { param -> param.varGroupName != null && param.id in localParamIds }
         // 查出params中已存在的变量组名称
         val existingGroupNames = params
             .mapNotNull { it.varGroupName }
@@ -1653,7 +1657,7 @@ class PublicVarGroupReferManageService @Autowired constructor(
         publicVarGroups.forEach { publicVarGroup ->
             params.forEach { param ->
                 if (param.varGroupName == publicVarGroup.groupName) {
-                    PublicVarOverrideUtils.applyOverride(param, publicVarGroup.values)
+                    PublicVarOverrideUtils.applyOverride(param, publicVarGroup.overrideValues)
                 }
             }
         }
@@ -1674,10 +1678,13 @@ class PublicVarGroupReferManageService @Autowired constructor(
             errorCode = ERROR_PIPELINE_COMMON_VAR_GROUP_NOT_EXIST,
             params = arrayOf(groupName)
         )
+        val existingIds = params.mapTo(mutableSetOf()) { it.id }
         varMap.values.forEach { buildFormProperty ->
+            // M3：与本地或其它已引入变量同名（含本地同名）时不引入组变量，避免 params 出现重复同名 id
+            if (!existingIds.add(buildFormProperty.id)) return@forEach
             buildFormProperty.varGroupName = groupName
             buildFormProperty.varGroupVersion = version
-            PublicVarOverrideUtils.applyOverride(buildFormProperty, publicVarGroup.values)
+            PublicVarOverrideUtils.applyOverride(buildFormProperty, publicVarGroup.overrideValues)
             params.add(buildFormProperty)
         }
         return params

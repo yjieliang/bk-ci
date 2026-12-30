@@ -39,7 +39,7 @@ data class PublicVarGroupRef(
     @get:Schema(title = "回显的历史变量列表", required = false)
     var variables: List<BuildFormProperty>? = null,
     @get:Schema(title = "单独保存的入参默认值（有该变量名即为已单独保存，不写回变量组）", required = false)
-    var values: Map<String, Any?>? = null
+    var overrideValues: Map<String, Any?>? = null
 ) {
     companion object {
         /**
@@ -56,7 +56,7 @@ data class PublicVarGroupRef(
             version: Int? = null,
             versionName: String? = null,
             variables: List<BuildFormProperty>? = null,
-            values: Map<String, Any?>? = null
+            overrideValues: Map<String, Any?>? = null
         ): PublicVarGroupRef {
             val resolvedVersion = version ?: versionName?.let {
                 VERSION_NAME_REGEX.matchEntire(it.trim())?.groupValues?.get(1)?.toIntOrNull()
@@ -66,7 +66,7 @@ data class PublicVarGroupRef(
                 version = resolvedVersion,
                 versionName = versionName,
                 variables = variables,
-                values = values?.takeIf { it.isNotEmpty() }
+                overrideValues = overrideValues?.takeIf { it.isNotEmpty() }
             )
         }
     }

@@ -109,7 +109,7 @@ class ModelTransferSyntaxTest {
             TemplateVariable(key = "OWN_VAR", value = null, allowModifyAtStartup = true)
         )
         val publicVarGroups = listOf(
-            PublicVarGroupRef.create(groupName = "group_a", values = mapOf("A" to "custom"))
+            PublicVarGroupRef.create(groupName = "group_a", overrideValues = mapOf("A" to "custom"))
         )
         val expandedModel = model(
             params = listOf(param("GROUP_VAR", varGroupName = "group_a"), param("OWN_VAR")),
@@ -135,7 +135,7 @@ class ModelTransferSyntaxTest {
     @Test
     fun freePipelineExportsVariablesTemplateValuesTest() {
         val publicVarGroups = listOf(
-            PublicVarGroupRef.create(groupName = "group_a", versionName = "v2", values = mapOf("A" to "custom"))
+            PublicVarGroupRef.create(groupName = "group_a", versionName = "v2", overrideValues = mapOf("A" to "custom"))
         )
         val model = model(
             params = listOf(param("OWN_VAR")),
@@ -148,6 +148,6 @@ class ModelTransferSyntaxTest {
         val template = templates[0] as VariableTemplate
         Assertions.assertEquals("group_a", template.name)
         Assertions.assertEquals("v2", template.version)
-        Assertions.assertEquals(mapOf("A" to "custom"), template.values)
+        Assertions.assertEquals(mapOf("A" to "custom"), template.overrideValues)
     }
 }

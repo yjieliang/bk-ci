@@ -402,7 +402,7 @@ class CodeSchemaCheckTest {
               template:
                 - name: common_build
                   version: v2
-                  values:
+                  overrideValues:
                     COMMON_IMAGE: bkci/ci:machine-b
                     FLAG: true
                     COUNT: 3
@@ -432,7 +432,7 @@ class CodeSchemaCheckTest {
             variables:
               template:
                 - name: common_build
-                  values: {}
+                  overrideValues: {}
             stages:
               - name: stage-1
                 jobs:

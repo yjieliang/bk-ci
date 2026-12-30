@@ -98,27 +98,29 @@ class TemplateInstanceUtilTest {
     }
 
     @Test
-    fun removedGroupVariableOverrideDroppedTest() {
+    fun sourceChangedButValueCompatibleOverrideKeptTest() {
         val variables = listOf(TemplateVariable(key = "A", value = "custom"))
-        assertNull(
+        // 组变量转为模板本地变量，值仍符合目标定义时保留（新版 M7 兼容性口径）
+        assertEquals(
+            variables,
             TemplateInstanceUtil.mergeUpgradeTemplateVariables(
                 instanceModel = modelWith(listOf(param("A", varGroupName = "group_a"))),
                 templateModel = modelWith(listOf(param("A"))),
                 templateVariables = variables
             )
         )
-        // 旧参数未展开（如动态组成员被移除）且模板移除变量组后也应丢弃
+        // 变量在目标模板中被移除时丢弃
         assertNull(
             TemplateInstanceUtil.mergeUpgradeTemplateVariables(
-                instanceModel = modelWith(emptyList()),
-                templateModel = modelWith(listOf(param("A"))),
+                instanceModel = modelWith(listOf(param("A", varGroupName = "group_a"))),
+                templateModel = modelWith(emptyList()),
                 templateVariables = variables
             )
         )
     }
 
     @Test
-    fun typeChangedOrMovedToGroupOverrideDroppedTest() {
+    fun typeOrOptionIncompatibleOverrideResetTest() {
         val variables = listOf(TemplateVariable(key = "A", value = "custom"))
         assertNull(
             TemplateInstanceUtil.mergeUpgradeTemplateVariables(
@@ -136,6 +138,18 @@ class TemplateInstanceUtilTest {
                     listOf(param("A", varGroupName = "group_a", type = BuildFormPropertyType.BOOLEAN))
                 ),
                 templateVariables = variables
+            )
+        )
+        // 值本身符合新类型定义时即使类型发生变化也兼容保留
+        val boolCompatible = listOf(TemplateVariable(key = "A", value = "true"))
+        assertEquals(
+            boolCompatible,
+            TemplateInstanceUtil.mergeUpgradeTemplateVariables(
+                instanceModel = modelWith(listOf(param("A"))),
+                templateModel = modelWith(
+                    listOf(param("A", varGroupName = "group_a", type = BuildFormPropertyType.BOOLEAN))
+                ),
+                templateVariables = boolCompatible
             )
         )
     }

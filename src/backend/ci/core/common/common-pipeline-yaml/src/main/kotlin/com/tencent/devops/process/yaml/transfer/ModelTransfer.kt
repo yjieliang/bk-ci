@@ -287,7 +287,7 @@ class ModelTransfer @Autowired constructor(
         )
         model.latestVersion = yamlInput.pipelineInfo?.version ?: 0
         model.publicVarGroups = yamlInput.yaml.formatVariableTemplates().map {
-            PublicVarGroupRef.create(groupName = it.name, versionName = it.version, values = it.values)
+            PublicVarGroupRef.create(groupName = it.name, versionName = it.version, overrideValues = it.overrideValues)
         }
 
         // 蓝盾引擎会将stageId从1开始顺序强制重写，因此在生成model时保持一致
@@ -496,7 +496,7 @@ class ModelTransfer @Autowired constructor(
         // 约束实例的变量组信息由 extends.template.variables 表达，不输出 variables.template
         if (model.template == null && !publicVarGroups.isNullOrEmpty()) {
             variables[TEMPLATE_KEY] = publicVarGroups.map {
-                VariableTemplate(it.groupName, it.versionName, it.values?.takeIf { values -> values.isNotEmpty() })
+                VariableTemplate(it.groupName, it.versionName, it.overrideValues?.takeIf { values -> values.isNotEmpty() })
             }
         }
         // 模板实例化流水线：仅输出公共变量组引用，不输出模板参数变量

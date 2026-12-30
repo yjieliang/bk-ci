@@ -30,9 +30,14 @@ package com.tencent.devops.process.service.`var`
 import com.tencent.devops.common.api.util.JsonUtil
 import com.tencent.devops.common.client.Client
 import com.tencent.devops.common.event.dispatcher.SampleEventDispatcher
+import com.tencent.devops.common.pipeline.Model
+import com.tencent.devops.common.pipeline.container.Stage
+import com.tencent.devops.common.pipeline.container.TriggerContainer
 import com.tencent.devops.common.pipeline.enums.BuildFormPropertyType
 import com.tencent.devops.common.pipeline.pojo.BuildFormProperty
+import com.tencent.devops.common.pipeline.pojo.BuildFormValue
 import com.tencent.devops.common.pipeline.pojo.PublicVarGroupRef
+import com.tencent.devops.common.pipeline.utils.PublicVarOverrideUtils
 import com.tencent.devops.common.redis.RedisOperation
 import com.tencent.devops.process.dao.VarRefDetailDao
 import com.tencent.devops.process.dao.`var`.PublicVarDao
@@ -397,18 +402,18 @@ class PublicVarGroupReferManageServiceTest {
         val refs = listOf(
             PublicVarGroupRef.create(
                 groupName = GROUP,
-                values = mapOf("A" to "custom", "STALE" to "value")
+                overrideValues = mapOf("A" to "custom", "STALE" to "value")
             )
         )
         service.normalizeGroupOverrideValues(PROJECT, refs, groupVarCache = cache)
 
-        Assertions.assertEquals(mapOf("A" to "custom"), refs[0].values)
+        Assertions.assertEquals(mapOf("A" to "custom"), refs[0].overrideValues)
 
         // 同一请求内共享缓存再次规范化，不再重复查询
-        refs[0].values = mapOf("A" to "custom2", "STALE2" to "value2")
+        refs[0].overrideValues = mapOf("A" to "custom2", "STALE2" to "value2")
         service.normalizeGroupOverrideValues(PROJECT, refs, groupVarCache = cache)
 
-        Assertions.assertEquals(mapOf("A" to "custom2"), refs[0].values)
+        Assertions.assertEquals(mapOf("A" to "custom2"), refs[0].overrideValues)
         verify(exactly = 1) {
             publicVarGroupDao.batchGetRecordsByGroupNameAndVersion(any(), any(), any())
         }
@@ -430,17 +435,103 @@ class PublicVarGroupReferManageServiceTest {
         } returns listOf(varPO(GROUP, 4, "A"))
 
         val refs = listOf(
-            PublicVarGroupRef(groupName = GROUP, version = null, versionName = "legacy", values = mapOf("A" to "custom"))
+            PublicVarGroupRef(groupName = GROUP, version = null, versionName = "legacy", overrideValues = mapOf("A" to "custom"))
         )
         service.normalizeGroupOverrideValues(PROJECT, refs)
 
-        Assertions.assertEquals(mapOf("A" to "custom"), refs[0].values)
+        Assertions.assertEquals(mapOf("A" to "custom"), refs[0].overrideValues)
         verify(exactly = 0) {
             publicVarGroupDao.batchGetRecordsByGroupNameAndVersion(any(), any(), any())
         }
         verify(exactly = 1) {
             publicVarGroupDao.getRecordByGroupName(any(), any(), GROUP, any(), "legacy")
         }
+    }
+
+    @Test
+    fun normalizeKeepsInvalidConstraintOverridesAndRecoversWhenRelaxedTest() {
+        val envNarrow = BuildFormProperty(
+            id = "ENV", required = true, constant = false, type = BuildFormPropertyType.ENUM,
+            defaultValue = "prod", options = listOf(BuildFormValue(key = "prod", value = "prod")),
+            desc = null, repoHashId = null, relativePath = null, scmType = null, containerType = null,
+            glob = null, properties = null
+        )
+        val constProp = BuildFormProperty(
+            id = "CONST", required = true, constant = true, type = BuildFormPropertyType.STRING,
+            defaultValue = "c", options = null, desc = null, repoHashId = null, relativePath = null,
+            scmType = null, containerType = null, glob = null, properties = null
+        )
+        val strA = BuildFormProperty(
+            id = "A", required = true, constant = false, type = BuildFormPropertyType.STRING,
+            defaultValue = "a", options = null, desc = null, repoHashId = null, relativePath = null,
+            scmType = null, containerType = null, glob = null, properties = null
+        )
+        val cache = mutableMapOf<String, Map<String, BuildFormProperty>?>(
+            "$GROUP##" to mapOf("ENV" to envNarrow, "CONST" to constProp, "A" to strA)
+        )
+        val ref = PublicVarGroupRef(
+            groupName = GROUP, version = null, versionName = null,
+            overrideValues = linkedMapOf<String, Any?>("ENV" to "test", "A" to null, "CONST" to "x", "GONE" to "y")
+        )
+        val refs = listOf(ref)
+        service.normalizeGroupOverrideValues(PROJECT, refs, groupVarCache = cache)
+
+        Assertions.assertEquals(mapOf("ENV" to "test"), ref.overrideValues)
+        // 失效值不应用到参数默认值上（暂用组默认值 prod）
+        val narrowCheck = envNarrow.copy()
+        PublicVarOverrideUtils.applyOverride(narrowCheck, ref.overrideValues)
+        Assertions.assertEquals("prod", narrowCheck.defaultValue)
+
+        // 组放宽选项后重新规范化 + 应用，原保留值 test 自动恢复生效
+        val relaxedProp = envNarrow.copy(
+            defaultValue = "dev",
+            options = listOf(BuildFormValue("dev", "dev"), BuildFormValue("test", "test"), BuildFormValue("prod", "prod"))
+        )
+        val relaxedCache = mutableMapOf<String, Map<String, BuildFormProperty>?>("$GROUP##" to mapOf("ENV" to relaxedProp))
+        service.normalizeGroupOverrideValues(PROJECT, refs, groupVarCache = relaxedCache)
+        Assertions.assertEquals(mapOf("ENV" to "test"), ref.overrideValues)
+        val relaxCheck = relaxedProp.copy()
+        PublicVarOverrideUtils.applyOverride(relaxCheck, ref.overrideValues)
+        Assertions.assertEquals("test", relaxCheck.defaultValue)
+    }
+
+    @Test
+    fun addPublicVarGroupsToParamsSkipsLocalConflictVarsTest() {
+        val localMaven = BuildFormProperty(
+            id = "MAVEN_OPTS", required = true, constant = false, type = BuildFormPropertyType.STRING,
+            defaultValue = "-Xmx4g", options = null, desc = null, repoHashId = null, relativePath = null,
+            scmType = null, containerType = null, glob = null, properties = null, varGroupName = null
+        )
+        val groupMaven = BuildFormProperty(
+            id = "MAVEN_OPTS", required = true, constant = false, type = BuildFormPropertyType.STRING,
+            defaultValue = "-Xmx1g", options = null, desc = null, repoHashId = null, relativePath = null,
+            scmType = null, containerType = null, glob = null, properties = null
+        )
+        val groupJdk = BuildFormProperty(
+            id = "JDK_VERSION", required = true, constant = false, type = BuildFormPropertyType.STRING,
+            defaultValue = "17", options = null, desc = null, repoHashId = null, relativePath = null,
+            scmType = null, containerType = null, glob = null, properties = null
+        )
+        val staleGroupMaven = groupMaven.copy(varGroupName = GROUP)
+        val params = mutableListOf(localMaven, staleGroupMaven)
+        val model = Model(
+            name = "m", desc = null,
+            stages = listOf(Stage(id = "s1", containers = listOf(TriggerContainer(params = params)))),
+            publicVarGroups = listOf(PublicVarGroupRef.create(groupName = GROUP))
+        )
+        val cache = mutableMapOf<String, Map<String, BuildFormProperty>?>(
+            "$GROUP##" to mapOf("MAVEN_OPTS" to groupMaven, "JDK_VERSION" to groupJdk)
+        )
+        service.addPublicVarGroupsToParams(model, PROJECT, USER, groupVarCache = cache)
+
+        val mavenItems = model.getTriggerParams().filter { it.id == "MAVEN_OPTS" }
+        Assertions.assertEquals(1, mavenItems.size)
+        Assertions.assertNull(mavenItems[0].varGroupName)
+        Assertions.assertEquals("-Xmx4g", mavenItems[0].defaultValue)
+        val jdkItems = model.getTriggerParams().filter { it.id == "JDK_VERSION" }
+        Assertions.assertEquals(1, jdkItems.size)
+        Assertions.assertEquals(GROUP, jdkItems[0].varGroupName)
+        Assertions.assertTrue(model.publicVarGroups.orEmpty().any { it.groupName == GROUP })
     }
 
 }

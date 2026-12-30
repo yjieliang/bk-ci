@@ -26,6 +26,7 @@ import com.tencent.devops.common.pipeline.pojo.setting.PipelineSettingGroupType
 import com.tencent.devops.common.web.utils.I18nUtil
 import com.tencent.devops.process.constant.ProcessMessageCode
 import com.tencent.devops.process.constant.ProcessMessageCode.ERROR_PIPELINE_ELEMENT_CHECK_FAILED
+import com.tencent.devops.common.pipeline.utils.PublicVarInstanceUpgradeUtils
 import com.tencent.devops.process.engine.utils.PipelineUtils.getFixedStages
 import com.tencent.devops.process.pojo.template.v2.PipelineTemplateResource
 import com.tencent.devops.process.utils.FIXVERSION
@@ -96,7 +97,7 @@ object TemplateInstanceUtil {
             overrideTemplateField = overrideTemplateField,
             // 自由模式实例化带上模板引用的变量组及模板单独保存的入参默认值
             publicVarGroups = templateModel.publicVarGroups?.map {
-                it.copy(values = it.values?.toMap(), variables = null)
+                it.copy(overrideValues = it.overrideValues?.toMap(), variables = null)
             }
         )
     }
@@ -154,28 +155,17 @@ object TemplateInstanceUtil {
         templateVariables: List<TemplateVariable>?
     ): List<TemplateVariable>? {
         if (templateVariables.isNullOrEmpty()) return templateVariables
-        val oldParams = instanceModel.getTriggerParams().associateBy { it.id }
-        val newParams = templateModel.getTriggerParams().associateBy { it.id }
+        val decisions = PublicVarInstanceUpgradeUtils.planUpgrade(
+            oldGroupNames = instanceModel.publicVarGroups.orEmpty().map { it.groupName },
+            newGroupNames = templateModel.publicVarGroups.orEmpty().map { it.groupName },
+            oldTemplateParams = instanceModel.getTriggerParams(),
+            newTemplateParams = templateModel.getTriggerParams(),
+            instanceTemplateVariables = templateVariables
+        ).decisions.associateBy { it.varName }
         val retained = templateVariables.mapNotNull { variable ->
             if (variable.value == null) return@mapNotNull variable
-            val oldParam = oldParams[variable.key]
-            val newParam = newParams[variable.key]
-            if (newParam == null) return@mapNotNull null
-            if (newParam.constant == true || !newParam.required) return@mapNotNull null
-            // 旧参数属于模板自有参数，且新模板仍是自有参数：保持既有覆盖行为不变
-            if (oldParam != null &&
-                oldParam.varGroupName.isNullOrBlank() &&
-                newParam.varGroupName.isNullOrBlank()
-            ) {
-                return@mapNotNull variable
-            }
-            // 旧参数未展开时无法确认原类型/归属，按保守策略丢弃覆盖值
-            if (oldParam == null) return@mapNotNull null
-            // 新模板中该变量已变为自有变量（模板移除变量组）：实例单独保存的默认值不保留
-            if (newParam.varGroupName.isNullOrBlank()) return@mapNotNull null
-            // 模板自有参数并入变量组或变量组变量类型变化：类型不同时原覆盖值失效
-            if (oldParam.type != newParam.type) return@mapNotNull null
-            variable
+            val decision = decisions[variable.key] ?: return@mapNotNull null
+            if (decision.action == PublicVarInstanceUpgradeUtils.ACTION_KEEP_INSTANCE) variable else null
         }
         return retained.ifEmpty { null }
     }

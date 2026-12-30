@@ -2499,7 +2499,7 @@
                 "type" : "string",
                 "pattern" : "v.+"
               },
-              "values" : {
+              "overrideValues" : {
                 "type" : "object"
               }
             }

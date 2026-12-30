@@ -394,7 +394,7 @@ class PipelineTransferYamlService @Autowired constructor(
     }
 
     /**
-     * 当前 YAML 是否存在未显式声明 values 的变量组（旧文件兼容场景），用于按需加载旧模型。
+     * 当前 YAML 是否存在未显式声明 overrideValues 的变量组（旧文件兼容场景），用于按需加载旧模型。
      */
     fun hasVariableGroupWithoutValues(yaml: String): Boolean {
         if (yaml.isBlank()) return false
@@ -407,10 +407,10 @@ class PipelineTransferYamlService @Autowired constructor(
             val templates = variables["template"] as? List<*> ?: return false
             templates.any { item ->
                 val map = item as? Map<*, *> ?: return@any false
-                !map.containsKey("values")
+                !map.containsKey("overrideValues")
             }
         } catch (ignored: Throwable) {
-            logger.warn("Check variable group without values failed, fallback to false", ignored)
+            logger.warn("Check variable group without overrideValues failed, fallback to false", ignored)
             false
         }
     }

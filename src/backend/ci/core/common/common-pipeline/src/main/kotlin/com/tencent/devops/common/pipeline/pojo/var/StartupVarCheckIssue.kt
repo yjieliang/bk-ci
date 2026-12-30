@@ -25,28 +25,11 @@
  * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
-package com.tencent.devops.process.pojo.`var`
+package com.tencent.devops.common.pipeline.pojo.`var`
 
-import com.tencent.devops.common.pipeline.Model
-import com.tencent.devops.common.pipeline.enums.PublicVarGroupReferenceTypeEnum
-import io.swagger.v3.oas.annotations.media.Schema
-
-@Schema(title = "变量组模型转换-更换变量组请求")
-data class VarGroupModelReplaceReq(
-    @get:Schema(title = "当前编辑中的模型（草稿）", required = true)
-    val model: Model,
-    @get:Schema(title = "待更换的变量组名称", required = true)
-    val groupName: String,
-    @get:Schema(title = "目标变量组名称", required = true)
-    val newGroupName: String,
-    @get:Schema(title = "目标变量组版本号（空表示跟随最新）", required = false)
-    val newGroupVersion: Int? = null,
-    @get:Schema(title = "目标变量组版本名称", required = false)
-    val newGroupVersionName: String? = null,
-    @get:Schema(title = "资源类型（PIPELINE/TEMPLATE）", required = false)
-    val resourceType: PublicVarGroupReferenceTypeEnum = PublicVarGroupReferenceTypeEnum.PIPELINE,
-    @get:Schema(title = "资源ID（新建时可为空）", required = false)
-    val resourceId: String? = null,
-    @get:Schema(title = "仅计算预览，不返回转换后的模型", required = false)
-    val preview: Boolean = false
+data class StartupVarCheckIssue(
+    val varName: String,
+    val code: String,
+    val reason: String,
+    val suggestion: String
 )

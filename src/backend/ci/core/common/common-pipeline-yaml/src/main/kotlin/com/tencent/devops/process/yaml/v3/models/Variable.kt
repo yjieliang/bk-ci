@@ -196,7 +196,7 @@ data class VariableDatasource(
 data class VariableTemplate(
     val name: String,
     val version: String? = null,
-    val values: Map<String, Any?>? = null
+    val overrideValues: Map<String, Any?>? = null
 ) {
     companion object {
         /**
@@ -243,31 +243,31 @@ data class VariableTemplate(
                 VariableTemplate(
                     name = name,
                     version = item[VERSION]?.toString(),
-                    values = parseValues(item[VALUES_KEY])
+                    overrideValues = parseOverrideValues(item[OVERRIDE_VALUES_KEY])
                 )
             }
         }
 
         /**
-         * 返回 YAML 中显式声明了 `values` 字段的变量组名称集合。
-         * 用于区分「旧文件没有 values 字段」与「新文件显式写了 values（含 values: {}）」。
+         * 返回 YAML 中显式声明了 `overrideValues` 字段的变量组名称集合。
+         * 用于区分「旧文件没有 overrideValues 字段」与「新文件显式写了 overrideValues（含 overrideValues: {}）」。
          */
         fun parseExplicitValueGroupNames(raw: Any?): Set<String> {
             if (raw !is List<*>) return emptySet()
             return raw.mapNotNull { item ->
                 val map = item as? Map<*, *> ?: return@mapNotNull null
-                if (!map.containsKey(VALUES_KEY)) return@mapNotNull null
+                if (!map.containsKey(OVERRIDE_VALUES_KEY)) return@mapNotNull null
                 map[NAME]?.toString()?.takeIf { it.isNotBlank() }
             }.toSet()
         }
 
         /**
-         * 解析引用变量组下单独保存的入参默认值 `values`。
+         * 解析引用变量组下单独保存的入参默认值 `overrideValues`。
          *
          * 结构不合规抛错，不做静默降级；空 Map 归一为 null（等价于全部跟随变量组）。
          * 取值保持原始类型，由保存链路按变量类型校验。
          */
-        private fun parseValues(raw: Any?): Map<String, Any?>? {
+        private fun parseOverrideValues(raw: Any?): Map<String, Any?>? {
             if (raw == null) return null
             if (raw !is Map<*, *>) {
                 throw YamlFormatException(
@@ -296,7 +296,7 @@ data class VariableTemplate(
 
         private const val VARIABLES_KEY = "variables"
         private const val TEMPLATE_KEY = "template"
-        private const val VALUES_KEY = "values"
+        private const val OVERRIDE_VALUES_KEY = "overrideValues"
     }
 }
 

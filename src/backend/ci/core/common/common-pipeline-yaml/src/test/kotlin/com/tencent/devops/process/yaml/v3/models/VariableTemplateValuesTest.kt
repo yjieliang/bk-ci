@@ -52,7 +52,7 @@ class VariableTemplateValuesTest {
               template:
                 - name: common_build
                   version: v2
-                  values:
+                  overrideValues:
                     COMMON_IMAGE: bkci/ci:machine-b
                     FLAG: true
                     COUNT: 3
@@ -70,7 +70,7 @@ class VariableTemplateValuesTest {
                 "COUNT" to 3,
                 "MULTI" to listOf("a", "b")
             ),
-            templates[0].values
+            templates[0].overrideValues
         )
         assertEquals(
             setOf("common_build"),
@@ -86,12 +86,12 @@ class VariableTemplateValuesTest {
               template:
                 - name: group_a
                 - name: group_b
-                  values: {}
+                  overrideValues: {}
         """.trimIndent()
         val templates = VariableTemplate.parseList(parseRawTemplate(yaml))
         assertEquals(2, templates.size)
-        assertNull(templates[0].values)
-        assertNull(templates[1].values)
+        assertNull(templates[0].overrideValues)
+        assertNull(templates[1].overrideValues)
         assertEquals(
             setOf("group_b"),
             VariableTemplate.parseExplicitValueGroupNames(parseRawTemplate(yaml))
@@ -105,11 +105,11 @@ class VariableTemplateValuesTest {
             mapper.writeValueAsString(VariableTemplate("group_a", "v1")),
             object : TypeReference<Map<String, Any?>>() {}
         )
-        assertTrue(!withoutValues.containsKey("values"))
+        assertTrue(!withoutValues.containsKey("overrideValues"))
         val withValues = mapper.readValue(
             mapper.writeValueAsString(VariableTemplate("group_a", "v1", mapOf("VAR" to "value"))),
             object : TypeReference<Map<String, Any?>>() {}
         )
-        assertEquals(mapOf("VAR" to "value"), withValues["values"])
+        assertEquals(mapOf("VAR" to "value"), withValues["overrideValues"])
     }
 }
