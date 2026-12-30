@@ -4,6 +4,9 @@ import useInstance from './useInstance'
 import { fetchNodeRelations, invalidateNodeRelationsCache } from './useNodeRelations'
 import { SERVICE_RESOURCE_TYPE } from '@/store/constants'
 
+/** 与列表中性态一致：已释放 / 已销毁标签依赖列表 nodeStatus */
+const NEUTRAL_NODE_STATUSES = ['DELETED', 'STOPPED', 'LOST', 'DELETING']
+
 const currentNode = ref({})
 const agentOfflineData = reactive({
     list: [],
@@ -68,9 +71,12 @@ export default function useNodeDetail () {
             }
             return base
         }
-        // 列表侧 createWorkspaceSource / nodeStatus 对「已释放/已销毁」标签更可靠，优先保留
+        // 列表侧 createWorkspaceSource 仍从列表补齐；中性态 nodeStatus 以列表为准，运行态以详情为准
         const listStatus = listNode.nodeStatus || listNode.status
         const detailStatus = base.nodeStatus || base.status
+        const mergedStatus = NEUTRAL_NODE_STATUSES.includes(listStatus)
+            ? listStatus
+            : (detailStatus || listStatus)
         // 入驻云桌面字段仅创作流以列表为准；流水线以详情为准（改名后刷新不被旧列表值覆盖）
         const preferList = isCreateResType()
         const pick = (listValue, detailValue) => preferList
@@ -79,8 +85,8 @@ export default function useNodeDetail () {
         return {
             ...base,
             nodeHashId: base.nodeHashId || listNode.nodeHashId || base.nodeId || nodeHashId.value,
-            nodeStatus: listStatus || detailStatus,
-            status: listStatus || detailStatus || base.status,
+            nodeStatus: mergedStatus,
+            status: mergedStatus || base.status,
             createWorkspaceSource: listNode.createWorkspaceSource
                 || listNode.nodeSource
                 || base.createWorkspaceSource,
@@ -266,6 +272,41 @@ export default function useNodeDetail () {
     }
 
     /**
+     * 查询节点容器配置。没有记录时后端直接返回 docker。
+     */
+    const fetchNodeDockerConfig = async () => {
+        if (!nodeHashId.value) return
+        try {
+            const res = await proxy.$store.dispatch('environment/requestDockerConfig', {
+                projectId: projectId.value,
+                scope: 'NODE',
+                resourceId: nodeHashId.value
+            })
+            return res
+        } catch (e) {
+            throw e
+        }
+    }
+
+    /**
+     * 保存节点容器配置。调用方只传本次要改的字段。
+     */
+    const saveNodeDockerConfig = async (params) => {
+        if (!nodeHashId.value) return
+        try {
+            const res = await proxy.$store.dispatch('environment/saveDockerConfig', {
+                projectId: projectId.value,
+                scope: 'NODE',
+                resourceId: nodeHashId.value,
+                params
+            })
+            return res
+        } catch (e) {
+            throw e
+        }
+    }
+
+    /**
      * 获取节点环境变量列表
      * @param {Object} params - 查询参数 { envName, envValue, source }
      */
@@ -342,6 +383,8 @@ export default function useNodeDetail () {
         fetchAgentOfflinePeriod,
         saveParallelTaskCount,
         saveDockerParallelTaskCount,
+        fetchNodeDockerConfig,
+        saveNodeDockerConfig,
         fetchNodeEnvs,
         saveNodeEnvs,
         deleteNodeEnv

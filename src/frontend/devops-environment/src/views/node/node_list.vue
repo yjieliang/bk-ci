@@ -139,6 +139,7 @@
                             :install-agent="installAgent"
                             :list-node="detailListNode"
                             @deleted="handleDetailNodeDeleted"
+                            @refresh="handleDetailNodeRefresh"
                         />
                     </template>
                 </CollapseLayout>
@@ -290,11 +291,18 @@
                 </bk-button>
             </div>
         </bk-dialog>
+        <batch-container-limit-dialog
+            v-model="isShowBatchContainerLimit"
+            :nodes="selectedNodes"
+            @saved="requestList"
+        />
     </div>
 </template>
 
 <script>
     import ImportThirdPartyDialog from '@/components/devops/environment/ImportThirdPartyDialog.vue'
+    import BatchContainerLimitDialog from './components/BatchContainerLimitDialog.vue'
+    import { BATCH_LIMIT_MAX, isLinuxBuildNode } from '@/utils/containerLimit'
     import { getQueryString } from '@/utils/util'
     import webSocketMessage from '@/utils/webSocketMessage.js'
     import {
@@ -329,6 +337,7 @@
         components: {
             ListTable,
             ImportThirdPartyDialog,
+            BatchContainerLimitDialog,
             SearchSelect,
             CollapseLayout,
             NodeDetail
@@ -432,6 +441,7 @@
                 isBatchDropdownShow: false,
                 selectedNodes: [],
                 isShowEditMaxConcurrency: false,
+                isShowBatchContainerLimit: false,
                 isShowResetImportUser: false,
                 parallelTaskCount: 0,
                 dockerParallelTaskCount: 0
@@ -529,6 +539,26 @@
                         name: this.$t('environment.nodeInfo.agentVersion'),
                         id: 'agentVersion'
                     },
+                    ...(this.showAgentCapacity ? [
+                        {
+                            name: this.$t('environment.buildConcurrencyLimit'),
+                            id: 'parallelTaskCount',
+                            remoteMethod: (keyword) => this.limitSearchOptions(keyword)
+                        },
+                        {
+                            name: this.$t('environment.dockerBuildConcurrencyLimit'),
+                            id: 'dockerParallelTaskCount',
+                            remoteMethod: (keyword) => this.limitSearchOptions(keyword)
+                        },
+                        {
+                            name: this.$t('environment.cpuCores'),
+                            id: 'ncpus'
+                        },
+                        {
+                            name: this.$t('environment.nodeInfo.ram'),
+                            id: 'memTotal'
+                        }
+                    ] : []),
                     {
                         name: this.$t('environment.lastModifier'),
                         id: 'lastModifiedUser'
@@ -596,6 +626,7 @@
                         disabled: (this.selectedNodes.length && this.selectedNodes.every(i => i.nodeType !== 'THIRDPARTY')) || cannotEditNodes.length > 0,
                         handler: () => this.batchSetMaxConcurrency()
                     },
+                    ...(!this.isCreateResType ? [this.containerLimitMenuItem()] : []),
                     ...(!this.isCreateResType ? [
                         {
                             key: 'bulkResetImportUser',
@@ -663,6 +694,10 @@
             },
             isCreateResType () {
                 return this.$route.params.resType === SERVICE_RESOURCE_TYPE.CREATE
+            },
+            showAgentCapacity () {
+                if (this.isCreateResType) return true
+                return (this.$route.params.nodeType || ALLNODE) !== 'CMDB'
             },
             // 当前详情对应的列表行（补齐详情接口缺失的 createWorkspaceSource）
             detailListNode () {
@@ -824,6 +859,19 @@
             batchDropdown () {
                 this.isBatchDropdownShow = !this.isBatchDropdownShow
             },
+            limitSearchOptions (keyword) {
+                const presets = [
+                    { id: '0', name: this.$t('environment.concurrencyUnlimited') },
+                    { id: 'default', name: this.$t('environment.concurrencyDefault') }
+                ]
+                const text = String(keyword || '').trim()
+                if (/^\d+$/.test(text)) {
+                    if (text === '0') return Promise.resolve(presets)
+                    return Promise.resolve([{ id: text, name: text }, ...presets])
+                }
+                if (!text) return Promise.resolve(presets)
+                return Promise.resolve(presets.filter(item => item.name.includes(text)))
+            },
             hasSelectedNode (){
                 if (!this.selectedNodes.length) {
                     this.$bkMessage({
@@ -852,6 +900,41 @@
                 if (!this.hasSelectedNode() || this.selectedNodes.every(i => i.nodeType !== 'THIRDPARTY')) return
                 if (this.selectedNodes.some(node => !node.canEdit)) return
                 this.isShowEditMaxConcurrency = true
+            },
+            containerLimitMenuItem () {
+                const selected = this.selectedNodes
+                const linuxNodes = selected.filter(isLinuxBuildNode)
+                const editable = linuxNodes.filter(node => node.canEdit)
+                let disabled = false
+                let tooltips = ''
+                if (selected.length && !linuxNodes.length) {
+                    disabled = true
+                    tooltips = this.$t('environment.noLinuxBuildNodeTip')
+                } else if (selected.length && linuxNodes.length && !editable.length) {
+                    disabled = true
+                    tooltips = this.$t('environment.noEditableNodeTip')
+                }
+                return {
+                    key: 'batchContainerLimit',
+                    textKey: 'environment.batchEditContainerLimit',
+                    tooltips,
+                    disabled,
+                    handler: () => this.openBatchContainerLimit()
+                }
+            },
+            openBatchContainerLimit () {
+                if (!this.hasSelectedNode()) return
+                const item = this.containerLimitMenuItem()
+                if (item.disabled) return
+                const editable = this.selectedNodes.filter(node => node.canEdit && isLinuxBuildNode(node))
+                if (editable.length > BATCH_LIMIT_MAX) {
+                    this.$bkMessage({
+                        theme: 'error',
+                        message: this.$t('environment.batchLimitMax')
+                    })
+                    return
+                }
+                this.isShowBatchContainerLimit = true
             },
             async handleSetMaxConcurrency () {
                 try {
@@ -1125,15 +1208,21 @@
                     const { ipListSearch, ...restParams } = params
                     const { toListQuery } = useResourceType()
                     const typeQuery = toListQuery(this.$route.params.nodeType, this.isCreateResType)
+                    const listParams = {
+                        ...restParams,
+                        ...(this.currentNodeType ? { nodeType: this.currentNodeType } : {}),
+                        page: this.paginationData.current,
+                        pageSize: this.paginationData.limit,
+                        ...typeQuery
+                    }
+                    if (!this.showAgentCapacity) {
+                        ['parallelTaskCount', 'dockerParallelTaskCount', 'ncpus', 'memTotal'].forEach((key) => {
+                            delete listParams[key]
+                        })
+                    }
                     const res = await this.$store.dispatch('environment/requestNodeList', {
                         projectId: this.projectId,
-                        params: {
-                            ...restParams,
-                            ...(this.currentNodeType ? { nodeType: this.currentNodeType } : {}),
-                            page: this.paginationData.current,
-                            pageSize: this.paginationData.limit,
-                            ...typeQuery
-                        },
+                        params: listParams,
                         ...(tagParams.length ? { tags: tagParams } : this.currentTags.length ? { tags: this.currentTags } : {}),
                         ipListSearch
                     })
@@ -1299,6 +1388,11 @@
                 this.updateNodeHashId(nodeHashId)
                 this.toggleFlod()
             },
+            // 详情页点刷新：同步左侧列表该行状态
+            handleDetailNodeRefresh () {
+                this.requestList()
+            },
+
             // 详情页清理/删除成功：刷新列表、节点计数及创作流分类计数
             async handleDetailNodeDeleted () {
                 this.requestList()
